@@ -99,18 +99,14 @@
 
                         <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
                             <CheckBox x:Name="EnableRconBox" Content="启用本机 RCON 自动记录"
-                                      VerticalAlignment="Center" Margin="0,3,18,3"
+                                      VerticalAlignment="Center" Margin="0,3,14,3"
                                       Checked="OptionsChanged" Unchecked="OptionsChanged"/>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,1">
-                                <Label Content="轮询间隔" Target="{Binding ElementName=PollSecondsBox}"
-                                       Padding="0,0,6,0" VerticalAlignment="Center" FontSize="12.5"
-                                       Foreground="{StaticResource InkSecondary}"/>
-                                <TextBox x:Name="PollSecondsBox" Width="56" MaxLength="3"
-                                         FontFamily="{StaticResource MonoFont}"
-                                         HorizontalContentAlignment="Center" AutomationProperties.Name="轮询间隔秒数"/>
-                                <TextBlock Text="秒（10–120）" VerticalAlignment="Center" Margin="6,0,0,0"
-                                           FontSize="12.5" Foreground="{StaticResource Muted}"/>
-                            </StackPanel>
+                            <Border x:Name="EventTriggerBadge" Background="{StaticResource AccentSoft}"
+                                    BorderBrush="{StaticResource AccentSoftBorder}" BorderThickness="1"
+                                    CornerRadius="10" Padding="9,2" VerticalAlignment="Center" Margin="0,2">
+                                <TextBlock Text="事件触发 · 有人进出 / 换图 / 换任务自动查名单（3 秒防抖）"
+                                           FontSize="11.5" Foreground="{StaticResource Accent}"/>
+                            </Border>
                         </WrapPanel>
 
                         <TextBlock Text="在 Steam 库右键 Team Fortress 2 → 属性 → 通用 → 启动选项，追加下面这句短参数即可（只需设置一次，重启游戏生效）："

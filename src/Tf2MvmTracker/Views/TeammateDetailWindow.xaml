@@ -1,0 +1,129 @@
+<Window x:Class="Tf2MvmTracker.Views.TeammateDetailWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="队友地图与任务记录" Icon="pack://application:,,,/Tf2MvmTracker;component/Assets/app.ico"
+        Width="740" Height="480" MinWidth="540" MinHeight="360"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Style="{StaticResource TrackerWindowStyle}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="4" Background="{StaticResource HazardStripe}" Opacity="0.9"/>
+
+        <!-- Sticky Top Header -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource SteelPlate}" BorderBrush="{StaticResource Border}"
+                BorderThickness="0,0,0,1" Padding="20,13">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="NicknameText" FontSize="19" FontFamily="{StaticResource DisplayFont}"
+                                   Foreground="{StaticResource Ink}" MaxWidth="360"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <Border Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource AccentSoftBorder}"
+                                BorderThickness="1" CornerRadius="10" Padding="9,1" Margin="10,2,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="MapCountText" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Accent}"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="SteamIdText" FontFamily="{StaticResource MonoFont}" FontSize="12.5"
+                               Foreground="{StaticResource SteamIdInk}" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="网页" Click="OpenWeb" Margin="0,0,6,0" Style="{StaticResource RowPrimaryActionButton}"
+                            MinHeight="30" Padding="11,3" ToolTip="在默认浏览器打开 Steam 主页"/>
+                    <Button Content="Steam" Click="OpenSteam" Margin="0,0,6,0" Style="{StaticResource RowBluActionButton}"
+                            MinHeight="30" Padding="11,3" ToolTip="在 Steam 客户端中打开主页"/>
+                    <Button Content="复制" Click="CopyProfile" Style="{StaticResource RowActionButton}"
+                            MinHeight="30" Padding="11,3" ToolTip="复制 Steam 主页链接"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Sticky Bottom Footer -->
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource HeaderFill}" BorderBrush="{StaticResource Border}"
+                BorderThickness="0,1,0,0" Padding="20,11">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="DeletePlayerButton" Content="删除此人记录" Click="DeletePlayer"
+                        Style="{StaticResource DangerButton}" ToolTip="仅删除该队友及其关联的遇到记录"/>
+                <TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center" Margin="14,0"
+                           FontSize="12.5" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="2" Content="关闭" IsCancel="True" IsDefault="True" MinWidth="80"/>
+            </Grid>
+        </Border>
+
+        <!-- Encounter History Table -->
+        <Grid Margin="18,14">
+            <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}"
+                    BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                <Grid>
+                    <DataGrid x:Name="EncountersGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                              CanUserReorderColumns="False" SelectionMode="Single" SelectionUnit="FullRow"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{StaticResource BorderSubtle}"
+                              BorderThickness="0" Background="Transparent" Foreground="{StaticResource Ink}"
+                              AlternationCount="2" RowHeight="40"
+                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              ColumnHeaderStyle="{StaticResource TrackerColumnHeaderStyle}"
+                              CellStyle="{StaticResource TrackerCellStyle}"
+                              RowStyle="{StaticResource TrackerRowStyle}">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="地图" SortMemberPath="Map" Width="1.15*" MinWidth="136">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Map}" FontWeight="SemiBold" ToolTip="{Binding Map}"
+                                                   Style="{StaticResource CellEllipsisText}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="任务" SortMemberPath="MissionDisplay" Width="1.25*" MinWidth="130">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding MissionDisplay}" ToolTip="{Binding MissionDisplay}"
+                                                   Style="{StaticResource CellEllipsisText}"
+                                                   Foreground="{StaticResource Accent}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="时间" SortMemberPath="LastSeenLocal" SortDirection="Descending"
+                                                    Width="180" MinWidth="168">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding TimeRange}" ToolTip="{Binding TimeTooltip}"
+                                                   Style="{StaticResource CellMonoText}" Foreground="{StaticResource Ink}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="服务器" SortMemberPath="ServerDisplay" Width="1.1*" MinWidth="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding ServerDisplay}" ToolTip="{Binding ServerDisplay}"
+                                                   Style="{StaticResource CellEllipsisText}"
+                                                   Foreground="{StaticResource Muted}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBlock x:Name="EmptyHistoryText" Text="暂无详细地图任务记录。"
+                               VerticalAlignment="Center" HorizontalAlignment="Center"
+                               Foreground="{StaticResource Muted}" FontSize="13.5" Visibility="Collapsed"/>
+                </Grid>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

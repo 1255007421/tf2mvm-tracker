@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Xml.Linq;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
 
@@ -93,8 +95,150 @@ public sealed class CaptureTests
             Assert.True(File.ReadAllBytes(path).AsSpan().StartsWith(Encoding.UTF8.GetPreamble()));
             var content = File.ReadAllText(path);
             Assert.Contains("\"' =\"\"测试\"\",队友\"", content);
+            Assert.Contains(",地图数,最近地图", content);
+            Assert.Contains(now.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), content);
             Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", content);
             Assert.Equal("steam://url/SteamIDPage/76561197960265740", record.SteamUrl);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HtmlReportEscapesMarkupIncludesStatsAndHandlesEmptyList()
+    {
+        var directory = Directory.CreateTempSubdirectory("tf2-mvm-html-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "report.html");
+            var now = DateTimeOffset.Parse("2026-11-28T12:30:05+08:00");
+            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "<script>alert(\"x\")</script>", now, now, 3, "mvm_decoy");
+            var encounters = new Dictionary<long, IReadOnlyList<TeammateEncounter>>
+            {
+                [record.SteamId64] = [new TeammateEncounter(1, "mvm_decoy", "mvm_decoy_norm", "测试服", now, now.AddMinutes(12))]
+            };
+            HtmlReportExporter.Write(path, [record], encounters);
+            var html = File.ReadAllText(path);
+            Assert.DoesNotContain("<script>alert", html);
+            Assert.Contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;", html);
+            Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", html);
+            Assert.Contains("steam://url/SteamIDPage/76561197960265740", html);
+            Assert.Contains("mvm_decoy", html);
+            Assert.Contains("mvm_decoy_norm", html);
+            Assert.Contains("data-more=", html);
+
+            var emptyPath = Path.Combine(directory, "empty.html");
+            HtmlReportExporter.Write(emptyPath, []);
+            Assert.Contains("当前没有可显示的队友记录", File.ReadAllText(emptyPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void XlsxExportCreatesValidStyledWorkbookWithTextSteamIdAndHyperlinks()
+    {
+        var directory = Directory.CreateTempSubdirectory("tf2-mvm-xlsx-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "roster.xlsx");
+            var now = DateTimeOffset.Parse("2026-11-28T12:30:05+08:00");
+            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "=SUM(A1:A2)\u0001队友", now, now, 4, "mvm_mannworks");
+            XlsxExporter.Write(path, [record]);
+
+            using var zip = ZipFile.OpenRead(path);
+            string ReadXml(string name)
+            {
+                using var reader = new StreamReader(zip.GetEntry(name)!.Open(), Encoding.UTF8);
+                return reader.ReadToEnd();
+            }
+
+            var sheetXml = ReadXml("xl/worksheets/sheet1.xml");
+            var relsXml = ReadXml("xl/worksheets/_rels/sheet1.xml.rels");
+            var stylesXml = ReadXml("xl/styles.xml");
+
+            var sheetDoc = XDocument.Parse(sheetXml);
+            var relsDoc = XDocument.Parse(relsXml);
+            _ = XDocument.Parse(stylesXml);
+
+            Assert.Contains("encoding=\"utf-8\"", sheetXml);
+            Assert.Contains("'=SUM(A1:A2)队友", sheetXml);
+            Assert.Contains("76561197960265740", sheetXml);
+            Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", relsXml);
+            Assert.NotNull(sheetDoc.Root!.Descendants().FirstOrDefault(e => e.Name.LocalName == "hyperlink"));
+            Assert.NotNull(relsDoc.Root!.Descendants().FirstOrDefault(e => e.Name.LocalName == "Relationship"));
+
+            var emptyPath = Path.Combine(directory, "empty.xlsx");
+            XlsxExporter.Write(emptyPath, []);
+            using var emptyZip = ZipFile.OpenRead(emptyPath);
+            using var sr = new StreamReader(emptyZip.GetEntry("xl/worksheets/sheet1.xml")!.Open(), Encoding.UTF8);
+            _ = XDocument.Parse(sr.ReadToEnd());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LogWatcherClassifiesJoinLeaveMapMissionAndIgnoresChat()
+    {
+        var directory = Directory.CreateTempSubdirectory("tf2-mvm-events-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "console.log");
+            File.WriteAllText(path, "");
+            var watcher = new ConsoleLogWatcher(path);
+            var now = DateTimeOffset.UtcNow;
+            Assert.Equal(ConsoleEventKind.None, watcher.PollWithEvents(now).Events);
+
+            void Append(string line) => File.AppendAllText(path, line + "\n");
+
+            Append("PlayerA connected");
+            Assert.Equal(ConsoleEventKind.RosterChanged, watcher.PollWithEvents(now.AddSeconds(1)).Events);
+
+            Append("玩家测试员 <STEAM_0:1:12345><IP:192.0.2.1> 加入了游戏");
+            Assert.Equal(ConsoleEventKind.RosterChanged, watcher.PollWithEvents(now.AddSeconds(2)).Events);
+
+            Append("玩家测试员 <STEAM_0:1:12345><IP:192.0.2.1>断开了连接 理由: (Disconnect by user.)");
+            Assert.Equal(ConsoleEventKind.RosterChanged, watcher.PollWithEvents(now.AddSeconds(3)).Events);
+
+            Append("PlayerA left the game (Disconnect by user.)");
+            Assert.Equal(ConsoleEventKind.RosterChanged, watcher.PollWithEvents(now.AddSeconds(4)).Events);
+
+            Append("Map: mvm_gd_caster2");
+            Assert.Equal(ConsoleEventKind.MapLoaded, watcher.PollWithEvents(now.AddSeconds(5)).Events);
+
+            Append("Client reached server_spawn.");
+            Assert.Equal(ConsoleEventKind.MapLoaded, watcher.PollWithEvents(now.AddSeconds(6)).Events);
+
+            Append("> mvm_gd_caster2_1_norm_melting_point Completed. Restarting Mission...");
+            var completedPoll = watcher.PollWithEvents(now.AddSeconds(7));
+            Assert.Equal(ConsoleEventKind.MissionChanged, completedPoll.Events);
+            Assert.Equal("mvm_gd_caster2_1_norm_melting_point", completedPoll.CompletedMission);
+
+            Append("Changing mission to mvm_decoy_intermediate.pop");
+            var startedPoll = watcher.PollWithEvents(now.AddSeconds(7.5));
+            Assert.Equal(ConsoleEventKind.MissionChanged, startedPoll.Events);
+            Assert.Equal("mvm_decoy_intermediate", startedPoll.StartedMission);
+
+            Append("[MR] 当前任务平均评分：3.6/5.0（9 人评分）");
+            Assert.Equal(ConsoleEventKind.MissionAnnouncement, watcher.PollWithEvents(now.AddSeconds(8)).Events);
+
+            Append("Map: cp_badlands");
+            Assert.Equal(ConsoleEventKind.Disconnected, watcher.PollWithEvents(now.AddSeconds(9)).Events);
+
+            Append("Disconnect: Kicked by console.");
+            Assert.Equal(ConsoleEventKind.Disconnected, watcher.PollWithEvents(now.AddSeconds(10)).Events);
+
+            // Player chat must never spoof join/leave/mission events.
+            Append("Troll :  PlayerA connected");
+            Append("Troll :  Completed. Restarting Mission...");
+            Assert.Equal(ConsoleEventKind.None, watcher.PollWithEvents(now.AddSeconds(11)).Events);
         }
         finally
         {

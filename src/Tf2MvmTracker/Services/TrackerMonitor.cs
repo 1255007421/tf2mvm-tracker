@@ -12,6 +12,11 @@ internal sealed record MonitorUpdate(
 
 internal sealed class TrackerMonitor(StorageService storage, SessionTracker sessions, SteamPathDetector steam)
 {
+    private static readonly TimeSpan EventDebounce = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan MaxEventDelay = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan StartupRetryInterval = TimeSpan.FromSeconds(5);
+    private const int MaxStartupRetries = 6;
+
     public Task RunAsync(AppConfig config, IProgress<MonitorUpdate> progress, CancellationToken token) =>
         Task.Run(() => MonitorAsync(config, progress, token), token);
 
@@ -40,12 +45,22 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
         var lastGame = 0;
         var pendingGame = 0;
         var authRejected = false;
-        var nextRcon = DateTimeOffset.MinValue;
+        var rconConnected = false;
+        var startupRetriesRemaining = 0;
+        DateTimeOffset? rconDueAt = null;
+        DateTimeOffset? rconDeadline = null;
         var map = "";
-        var lastRosterAt = DateTimeOffset.MinValue;
-        var interval = TimeSpan.FromSeconds(Math.Clamp(config.PollSeconds, 10, 120));
         Task<string>? pendingRcon = null;
         MonitorUpdate? lastReported = null;
+
+        void ScheduleEventRcon(DateTimeOffset now)
+        {
+            if (!rconConfigured || authRejected)
+                return;
+            rconDeadline ??= now + MaxEventDelay;
+            var candidate = now + EventDebounce;
+            rconDueAt = candidate < rconDeadline.Value ? candidate : rconDeadline.Value;
+        }
 
         try
         {
@@ -56,13 +71,23 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                 var game = FindGame(tfPath);
                 var detail = "";
                 var snapshots = new List<StatusSnapshot>();
+
                 if (game != lastGame)
                 {
+                    sessions.MarkBoundary();
                     map = "";
                     authRejected = false;
-                    nextRcon = DateTimeOffset.MinValue;
+                    rconConnected = false;
+                    rconDueAt = null;
+                    rconDeadline = null;
+                    startupRetriesRemaining = game != 0 && rconConfigured ? MaxStartupRetries : 0;
                     if (rconConfigured)
+                    {
                         rconState = game == 0 ? "等待 TF2" : "正在连接";
+                        if (game != 0)
+                            rconDueAt = now;
+                    }
+
                     lastGame = game;
                 }
 
@@ -70,9 +95,39 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                 {
                     try
                     {
-                        var logSnapshots = log.Poll(now);
+                        var poll = log.PollWithEvents(now);
                         if (game != 0)
-                            snapshots.AddRange(logSnapshots);
+                        {
+                            snapshots.AddRange(poll.Snapshots);
+                            var events = poll.Events;
+                            if (events != ConsoleEventKind.None)
+                            {
+                                var hasEnter = (events & (ConsoleEventKind.MapLoaded | ConsoleEventKind.MissionChanged | ConsoleEventKind.RosterChanged)) != 0;
+                                if (events.HasFlag(ConsoleEventKind.Disconnected) && !hasEnter)
+                                {
+                                    sessions.MarkBoundary();
+                                    map = "";
+                                    rconDueAt = null;
+                                    rconDeadline = null;
+                                }
+
+                                if (events.HasFlag(ConsoleEventKind.MapLoaded) || events.HasFlag(ConsoleEventKind.MissionChanged))
+                                {
+                                    sessions.MarkBoundary(poll.CompletedMission, poll.StartedMission);
+                                    ScheduleEventRcon(now);
+                                }
+
+                                if (events.HasFlag(ConsoleEventKind.MissionAnnouncement) && sessions.MarkMissionAnnouncement())
+                                {
+                                    ScheduleEventRcon(now);
+                                }
+
+                                if (events.HasFlag(ConsoleEventKind.RosterChanged))
+                                {
+                                    ScheduleEventRcon(now);
+                                }
+                            }
+                        }
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
@@ -81,7 +136,7 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                 }
                 else
                 {
-                    detail = "选择 TF2 的 tf 文件夹后可启用热键记录。";
+                    detail = "选择 TF2 的 tf 文件夹后可启用事件自动触发与热键记录。";
                 }
 
                 if (pendingRcon is { IsCompleted: true })
@@ -92,12 +147,17 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                         var text = await pendingRcon;
                         if (isCurrentGame)
                         {
+                            rconConnected = true;
+                            startupRetriesRemaining = 0;
                             var snapshot = StatusParser.Parse(text);
-                            rconState = snapshot is null ? "已连接 · 等待名单" : "已连接";
+                            rconState = snapshot is null ? "已连接 · 事件待命" : "已连接 · 事件触发";
                             if (snapshot is not null)
                                 snapshots.Insert(0, snapshot);
                             else if (text.Contains("Not connected to", StringComparison.OrdinalIgnoreCase))
+                            {
                                 map = "";
+                                sessions.MarkBoundary();
+                            }
                         }
                     }
                     catch (UnauthorizedAccessException)
@@ -105,13 +165,23 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                         if (isCurrentGame)
                         {
                             authRejected = true;
+                            startupRetriesRemaining = 0;
+                            rconDueAt = null;
+                            rconDeadline = null;
                             rconState = "认证失败";
                         }
                     }
                     catch (Exception ex) when (IsRconFailure(ex))
                     {
                         if (isCurrentGame)
-                            rconState = "未响应 · 等待日志";
+                        {
+                            rconState = "未响应 · 等待事件";
+                            if (!rconConnected && startupRetriesRemaining > 0 && rconDueAt is null)
+                            {
+                                startupRetriesRemaining--;
+                                rconDueAt = now + StartupRetryInterval;
+                            }
+                        }
                     }
                     finally
                     {
@@ -119,9 +189,11 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                     }
                 }
 
-                if (game != 0 && rconConfigured && !authRejected && pendingRcon is null && now >= nextRcon)
+                if (game != 0 && rconConfigured && !authRejected && pendingRcon is null &&
+                    rconDueAt is { } due && now >= due)
                 {
-                    nextRcon = now + interval;
+                    rconDueAt = null;
+                    rconDeadline = null;
                     pendingGame = game;
                     pendingRcon = rcon.ReadStatusAsync(config.RconPort, password, token);
                 }
@@ -137,7 +209,6 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                         var changed = false;
                         foreach (var snapshot in snapshots)
                         {
-                            lastRosterAt = now;
                             map = snapshot.IsMvm ? snapshot.Map : "";
                             changed |= sessions.Record(snapshot, ownId, now);
                         }
@@ -149,10 +220,6 @@ internal sealed class TrackerMonitor(StorageService storage, SessionTracker sess
                     {
                         detail = "暂时无法写入本地数据库。";
                     }
-                }
-                else if (rconConfigured && now - lastRosterAt > interval + interval)
-                {
-                    map = "";
                 }
 
                 var update = new MonitorUpdate(game == 0 ? "未运行" : "运行中", rconState, map, detail, players);

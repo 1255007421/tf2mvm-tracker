@@ -80,6 +80,20 @@ public sealed class StatusParserTests
     }
 
     [Fact]
+    public void FallsBackToServerSteamIdOrPublicIpWhenUdpIpIsMasked()
+    {
+        var withSteamId = Roster.Replace(
+            "192.0.2.10:27015 (public ip: 192.0.2.10)",
+            "?.?.?.?:?  (public IP from Steam: 198.51.100.42)\nsteamid : [G:1:16619729] (85568392936659153)");
+        Assert.Equal("[G:1:16619729]", Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse(withSteamId)).Address);
+
+        var withPublicIpOnly = Roster.Replace(
+            "192.0.2.10:27015 (public ip: 192.0.2.10)",
+            "?.?.?.?:?  (public IP from Steam: 198.51.100.42)");
+        Assert.Equal("198.51.100.42", Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse(withPublicIpOnly)).Address);
+    }
+
+    [Fact]
     public void RejectsNonStatusConsoleOutput()
     {
         Assert.Null(StatusParser.Parse("Steam networking\nMap: mvm_example\nPlayers: 6 / 6"));

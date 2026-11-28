@@ -11,6 +11,9 @@ public sealed class StatusParser
     private static readonly Regex MapName = new(@"^[\w-]+", RegexOptions.CultureInvariant);
     private static readonly Regex MapLocation = new(
         @"^(?:(?:workshop[/\\])|(?:maps[/\\]))*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex PublicIp = new(
+        @"\(public\s+ip(?:\s+from\s+steam)?\s*:\s*(?<ip>[^\s)]+)\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Header = new(
         @"^#\s*userid\s+(?:slot\s+)?name\s+(?:uniqueid|steamid)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -21,10 +24,13 @@ public sealed class StatusParser
 
     private string? _hostname;
     private string? _address;
+    private string? _publicIp;
     private string? _serverSteamId;
     private string? _map;
     private bool _rosterStarted;
     private readonly Dictionary<long, StatusPlayer> _players = new();
+
+    internal static string StripTimestamp(string rawLine) => Timestamp.Replace(rawLine, "", 1).Trim();
 
     public static StatusSnapshot? Parse(string text)
     {
@@ -38,7 +44,7 @@ public sealed class StatusParser
 
     public StatusSnapshot? PushLine(string rawLine)
     {
-        var line = Timestamp.Replace(rawLine, "", 1).Trim();
+        var line = StripTimestamp(rawLine);
         var separator = line.IndexOf(':');
         var field = separator < 0 ? "" : line[..separator].Trim().ToLowerInvariant();
 
@@ -77,7 +83,11 @@ public sealed class StatusParser
         {
             case "udp/ip":
             case "ip":
-                _address = FirstToken(line[(separator + 1)..]);
+                var value = line[(separator + 1)..];
+                _address = FirstToken(value);
+                var pub = PublicIp.Match(value);
+                if (pub.Success)
+                    _publicIp = pub.Groups["ip"].Value;
                 break;
             case "steamid":
                 _serverSteamId = FirstToken(line[(separator + 1)..]);
@@ -98,18 +108,25 @@ public sealed class StatusParser
         StatusSnapshot? snapshot = null;
         if (_rosterStarted && !string.IsNullOrWhiteSpace(_hostname) && !string.IsNullOrWhiteSpace(_map))
         {
-            var address = _address is { Length: > 0 } &&
-                          !_address.StartsWith("loopback", StringComparison.OrdinalIgnoreCase) &&
-                          !_address.StartsWith("0.0.0.0", StringComparison.Ordinal)
-                ? _address : _serverSteamId ?? _address ?? "";
+            var address = IsUsableAddress(_address)
+                ? _address!
+                : _serverSteamId is { Length: > 0 } ? _serverSteamId
+                : IsUsableAddress(_publicIp) ? _publicIp!
+                : _address ?? "";
             snapshot = new StatusSnapshot(_hostname, address, _map.ToLowerInvariant(), _players.Values.ToArray());
         }
 
-        _hostname = _address = _serverSteamId = _map = null;
+        _hostname = _address = _publicIp = _serverSteamId = _map = null;
         _rosterStarted = false;
         _players.Clear();
         return snapshot;
     }
+
+    private static bool IsUsableAddress(string? value) =>
+        value is { Length: > 0 } &&
+        !value.StartsWith("loopback", StringComparison.OrdinalIgnoreCase) &&
+        !value.StartsWith("0.0.0.0", StringComparison.Ordinal) &&
+        !value.Contains('?');
 
     private static string FirstToken(string value)
     {

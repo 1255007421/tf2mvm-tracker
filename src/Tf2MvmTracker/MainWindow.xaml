@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="TF2 MvM 队友记录器" Icon="pack://application:,,,/Tf2MvmTracker;component/Assets/app.ico"
-        Width="1060" Height="640" MinWidth="740" MinHeight="460"
+        Width="1120" Height="640" MinWidth="740" MinHeight="460"
         WindowStartupLocation="CenterScreen" Style="{StaticResource TrackerWindowStyle}"
         PreviewKeyDown="WindowPreviewKeyDown">
     <DockPanel>
@@ -37,13 +37,16 @@
                                        Foreground="{StaticResource Accent}"/>
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="仅在 mvm_ 地图记录同局队友与 Steam 主页 · 关闭窗口将最小化至托盘"
+                    <TextBlock Text="仅在 mvm_ 地图记录队友与 Steam 主页 · 有人进出 / 换图 / 换任务自动记录 · 关闭窗口最小化至托盘"
                                FontSize="12.5" Foreground="{StaticResource Muted}" Margin="0,3,0,0"
                                TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="ExportButton" Content="导出 CSV" Click="ExportCsv" Margin="0,0,8,0"
-                            ToolTip="导出当前筛选与排序结果（UTF-8 BOM）"/>
+                    <Button x:Name="ClearButton" Content="清空记录" Click="ClearRecords" Margin="0,0,8,0"
+                            Style="{StaticResource DangerButton}"
+                            ToolTip="清空所有已记录的队友与地图任务历史"/>
+                    <Button x:Name="ExportButton" Content="导出名录" Click="ExportCsv" Margin="0,0,8,0"
+                            ToolTip="导出当前筛选与排序结果（支持 HTML 网页报表 / 美化 Excel .xlsx / CSV）"/>
                     <Button x:Name="SetupButton" Content="配置向导" Click="OpenSetup" Style="{StaticResource PrimaryButton}"
                             ToolTip="配置 TF2 目录、本机 RCON 自动记录与热键"/>
                 </StackPanel>
@@ -106,7 +109,7 @@
                               CellStyle="{StaticResource TrackerCellStyle}"
                               RowStyle="{StaticResource TrackerRowStyle}">
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="昵称" SortMemberPath="Nickname" Width="1.6*" MinWidth="140">
+                            <DataGridTemplateColumn Header="昵称" SortMemberPath="Nickname" Width="1.5*" MinWidth="136">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Nickname}" FontWeight="SemiBold" FontSize="14"
@@ -116,7 +119,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="SteamID64" SortMemberPath="SteamId64" Width="160" MinWidth="156">
+                            <DataGridTemplateColumn Header="SteamID64" SortMemberPath="SteamId64" Width="152" MinWidth="148">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding SteamId64}" ToolTip="{Binding SteamId64}"
@@ -126,7 +129,7 @@
                             </DataGridTemplateColumn>
 
                             <DataGridTemplateColumn Header="最近遇到" SortMemberPath="LastSeenLocal" SortDirection="Descending"
-                                                    Width="150" MinWidth="150">
+                                                    Width="142" MinWidth="138">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding LastSeenLocal, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
@@ -136,7 +139,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="首次遇到" SortMemberPath="FirstSeenLocal" Width="150" MinWidth="150">
+                            <DataGridTemplateColumn Header="首次遇到" SortMemberPath="FirstSeenLocal" Width="142" MinWidth="138">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding FirstSeenLocal, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
@@ -146,7 +149,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="同局" SortMemberPath="MatchCount" Width="64" MinWidth="62">
+                            <DataGridTemplateColumn Header="地图数" SortMemberPath="MatchCount" Width="70" MinWidth="68">
                                 <DataGridTemplateColumn.HeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource TrackerColumnHeaderStyle}">
                                         <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -158,7 +161,7 @@
                                         <Border Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource AccentSoftBorder}"
                                                 BorderThickness="1" CornerRadius="4" Padding="8,1" MinWidth="30"
                                                 HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                ToolTip="同局次数">
+                                                ToolTip="地图数（不同地图、不同任务或不同时间段分别计次）">
                                             <TextBlock Text="{Binding MatchCount}" FontSize="13"
                                                        FontFamily="{StaticResource DisplayFont}"
                                                        Foreground="{StaticResource Accent}" HorizontalAlignment="Center"/>
@@ -167,7 +170,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="最近地图" SortMemberPath="LastMap" Width="1.05*" MinWidth="132">
+                            <DataGridTemplateColumn Header="最近地图" SortMemberPath="LastMap" Width="1.0*" MinWidth="118">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding LastMap}" ToolTip="{Binding LastMap}"
@@ -177,7 +180,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Steam 主页" CanUserSort="False" Width="184" MinWidth="182">
+                            <DataGridTemplateColumn Header="Steam 主页 · 更多" CanUserSort="False" Width="232" MinWidth="228">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -187,9 +190,12 @@
                                             <Button Content="Steam" Click="OpenSteam" Margin="0,0,5,0"
                                                     Style="{StaticResource RowBluActionButton}"
                                                     ToolTip="在 Steam 客户端中打开主页"/>
-                                            <Button Content="复制" Click="CopyProfile"
+                                            <Button Content="复制" Click="CopyProfile" Margin="0,0,5,0"
                                                     Style="{StaticResource RowActionButton}"
                                                     ToolTip="复制 Steam 主页链接"/>
+                                            <Button Content="更多" Click="OpenMore"
+                                                    Style="{StaticResource RowActionButton}"
+                                                    ToolTip="查看该队友的所有地图、任务与遇到时间"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>

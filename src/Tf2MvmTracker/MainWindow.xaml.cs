@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private readonly List<TeammateRecord> _players = new();
     private readonly ICollectionView _view;
     private readonly ConfigStore _configStore;
+    private readonly StorageService _storage;
+    private readonly SessionTracker _sessions;
     private readonly TrackerMonitor _monitor;
     private readonly SteamPathDetector _steam = new();
     private readonly TrayIconHost _tray;
@@ -34,7 +36,9 @@ public partial class MainWindow : Window
         WindowTheme.Apply(this);
         FitToWorkArea();
         _configStore = configStore;
-        _monitor = new TrackerMonitor(storage, new SessionTracker(storage), _steam);
+        _storage = storage;
+        _sessions = new SessionTracker(storage);
+        _monitor = new TrackerMonitor(storage, _sessions, _steam);
 
         _view = CollectionViewSource.GetDefaultView(_players);
         _view.Filter = MatchesSearch;
@@ -114,7 +118,7 @@ public partial class MainWindow : Window
         RconText.Text = $"RCON · {update.Rcon}";
         RconDot.Fill = BrushResource(update.Rcon switch
         {
-            "已连接" => "Success",
+            var state when state.StartsWith("已连接", StringComparison.Ordinal) => "Success",
             "未启用" => "NeutralDot",
             "认证失败" or "配置不完整" or "密码无法读取" => "Danger",
             _ => "Warning"
@@ -222,6 +226,7 @@ public partial class MainWindow : Window
         var total = _players.Count;
         var filtering = SearchBox.Text.Trim().Length > 0;
         CountText.Text = filtering && visible != total ? $"显示 {visible} / {total} 位队友" : $"{visible} 位队友";
+        ClearButton.IsEnabled = total > 0;
 
         EmptyStatePanel.Visibility = _view.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
         if (filtering)
@@ -272,24 +277,76 @@ public partial class MainWindow : Window
         catch (ExternalException ex) { ShowError("无法写入剪贴板。", ex); }
     }
 
+    private void OpenMore(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TeammateRecord player })
+            return;
+        var detail = new TeammateDetailWindow(player, _storage) { Owner = this };
+        if (detail.ShowDialog() == true && detail.PlayerDeleted)
+        {
+            UpdatePlayers(_storage.ReadPlayers());
+            SetDetail($"已删除「{player.Nickname}」的记录。", isSuccess: true);
+        }
+    }
+
+    private void ClearRecords(object sender, RoutedEventArgs e)
+    {
+        if (_players.Count == 0)
+            return;
+        var confirm = MessageBox.Show(this,
+            $"确定清空全部 {_players.Count} 位队友及所有地图任务记录吗？此操作无法撤销。",
+            "清空记录", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        try
+        {
+            _storage.ClearAll();
+            _sessions.Reset();
+            SearchBox.Clear();
+            UpdatePlayers([]);
+            SetDetail("已清空全部队友记录。", isSuccess: true);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+        {
+            ShowError("无法清空本地记录。", ex);
+        }
+    }
+
     private void ExportCsv(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog
         {
-            Filter = "CSV 文件|*.csv",
-            DefaultExt = ".csv",
-            FileName = "TF2-MvM-队友.csv"
+            Filter = "HTML 网页报表（推荐·可直接观看）|*.html|美化 Excel 表格|*.xlsx|CSV 表格（UTF-8 BOM）|*.csv",
+            FilterIndex = 1,
+            DefaultExt = ".html",
+            FileName = "TF2-MvM-队友名录"
         };
         if (dialog.ShowDialog(this) != true)
             return;
         try
         {
-            CsvExporter.Write(dialog.FileName, _view.Cast<TeammateRecord>());
-            SetDetail("已导出当前列表为 CSV。", isSuccess: true);
+            var rows = _view.Cast<TeammateRecord>().ToList();
+            var ext = Path.GetExtension(dialog.FileName);
+            if (ext.Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+            {
+                XlsxExporter.Write(dialog.FileName, rows);
+                SetDetail($"已导出美化 Excel 表格（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
+            }
+            else if (ext.Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                CsvExporter.Write(dialog.FileName, rows);
+                SetDetail($"已导出 CSV 表格（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
+            }
+            else
+            {
+                HtmlReportExporter.Write(dialog.FileName, rows, _storage.ReadAllEncounters());
+                SetDetail($"已导出 HTML 可视化报表（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowError("无法写入 CSV。", ex);
+            ShowError("无法写入导出文件。", ex);
         }
     }
 

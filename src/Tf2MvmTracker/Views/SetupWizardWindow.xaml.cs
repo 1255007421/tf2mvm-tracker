@@ -26,7 +26,6 @@ public partial class SetupWizardWindow : Window
         TfPathBox.Text = string.IsNullOrWhiteSpace(current.TfPath) ? detected.TfPath : current.TfPath;
         SteamIdBox.Text = current.SteamIdOverride?.ToString(CultureInfo.InvariantCulture) ?? "";
         ApplyDetectedSteamId(detected.SteamId64);
-        PollSecondsBox.Text = Math.Clamp(current.PollSeconds, 10, 120).ToString(CultureInfo.InvariantCulture);
         HotkeyBox.ItemsSource = LaunchOptionsGenerator.Hotkeys;
         HotkeyBox.SelectedItem = LaunchOptionsGenerator.Hotkeys.Contains(current.Hotkey) ? current.Hotkey : "INS";
         _port = current.RconPort;
@@ -118,7 +117,7 @@ public partial class SetupWizardWindow : Window
     {
         var enabled = EnableRconBox.IsChecked == true;
         RegenerateButton.IsEnabled = enabled;
-        PollSecondsBox.IsEnabled = enabled;
+        EventTriggerBadge.Opacity = enabled ? 1.0 : 0.45;
         if (enabled && (regenerate || _port is < 1 or > 65535 || _password.Length == 0))
         {
             try { (_port, _password) = LaunchOptionsGenerator.NewCredentials(); }
@@ -207,13 +206,6 @@ public partial class SetupWizardWindow : Window
 
         var enabled = EnableRconBox.IsChecked == true;
         var seconds = SavedConfig.PollSeconds;
-        if (enabled && (!int.TryParse(PollSecondsBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out seconds) ||
-                        seconds is < 10 or > 120))
-        {
-            SetFeedback("自动记录间隔须为 10 至 120 秒。", FeedbackTone.Warning);
-            PollSecondsBox.Focus();
-            return;
-        }
 
         if (!RefreshOptions())
             return;

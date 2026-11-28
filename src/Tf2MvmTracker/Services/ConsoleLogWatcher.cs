@@ -1,13 +1,59 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Tf2MvmTracker.Models;
 
 namespace Tf2MvmTracker.Services;
+
+[Flags]
+public enum ConsoleEventKind
+{
+    None = 0,
+    RosterChanged = 1,
+    MapLoaded = 2,
+    MissionChanged = 4,
+    MissionAnnouncement = 8,
+    Disconnected = 16,
+}
+
+public sealed record ConsolePollResult(
+    IReadOnlyList<StatusSnapshot> Snapshots,
+    ConsoleEventKind Events,
+    string? CompletedMission = null,
+    string? StartedMission = null);
 
 public sealed class ConsoleLogWatcher(string logPath)
 {
     private const int MaxBytesPerPoll = 1_048_576;
     private const int MaxLineBytes = 64 * 1024;
     private static readonly TimeSpan FlushDelay = TimeSpan.FromSeconds(1);
+
+    private static readonly Regex MapLine = new(
+        @"^Map:\s*(?:(?:workshop[/\\])|(?:maps[/\\]))*(?<map>[\w-]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ConnectedToServer = new(
+        @"^Connected to \S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ServerSpawn = new(
+        @"^Client reached server_spawn\.?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DisconnectLine = new(
+        @"^(?:Disconnect(?:ed)?(?:\s*:|\.$)|Shutdown function\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex CompletedMissionLine = new(
+        @"^(?:>\s*)?(?<mission>[\w.-]+)\s+Completed\.\s*Restarting Mission\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex StartedMissionLine = new(
+        @"(?:\b(?:Changing mission to|Mission changed to|Loading mission|tf_mvm_popfile)\s+""?(?<mission>[\w./-]+?)""?(?:\.pop)?(?:\s|$|\.))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex MissionChangedLine = new(
+        @"(?:Completed\.\s*Restarting Mission\b|(?:\b(?:Changing mission to|Mission changed to|Loading mission|Restarting mission|tf_mvm_popfile)\b)|^sig_mvm_set_credit_team:|^Vote passed\b.*mission)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex MissionAnnouncementLine = new(
+        @"^\[MR\]\s*当前任务平均评分",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex RosterJoinLeave = new(
+        @"(?:^.+ left the game \(.+\)$|^Dropped .+ from server \(.+\)$|^.+ joined team .+$|^.+ (?:has )?(?:joined|left) the game\b|^.+ disconnected(?:\s*\(.*\))?$|加入了游戏|断开了连接|离开了游戏|退出了游戏|加入了队伍)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex VanillaConnected = new(
+        @"^.+ connected$", RegexOptions.CultureInvariant);
 
     private readonly StatusParser _parser = new();
     private readonly MemoryStream _line = new();
@@ -17,14 +63,19 @@ public sealed class ConsoleLogWatcher(string logPath)
     private bool _initialized;
     private DateTimeOffset? _lastInput;
 
-    public IReadOnlyList<StatusSnapshot> Poll(DateTimeOffset now)
+    public IReadOnlyList<StatusSnapshot> Poll(DateTimeOffset now) => PollWithEvents(now).Snapshots;
+
+    public ConsolePollResult PollWithEvents(DateTimeOffset now)
     {
         var snapshots = new List<StatusSnapshot>();
+        var events = ConsoleEventKind.None;
+        string? completedMission = null;
+        string? startedMission = null;
         if (!File.Exists(logPath))
         {
             ClearPosition();
             _initialized = true;
-            return snapshots;
+            return new ConsolePollResult(snapshots, events);
         }
 
         using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -34,7 +85,7 @@ public sealed class ConsoleLogWatcher(string logPath)
             SaveBookmark(stream);
             _skipLine = _bookmark.Length > 0 && _bookmark[^1] != (byte)'\n';
             _initialized = true;
-            return snapshots;
+            return new ConsolePollResult(snapshots, events);
         }
 
         if (!HasBookmark(stream))
@@ -51,7 +102,7 @@ public sealed class ConsoleLogWatcher(string logPath)
             remaining -= count;
             _lastInput = now;
             for (var i = 0; i < count; i++)
-                PushByte(buffer[i], snapshots);
+                PushByte(buffer[i], snapshots, ref events, ref completedMission, ref startedMission);
         }
 
         if (_offset != stream.Position)
@@ -67,16 +118,91 @@ public sealed class ConsoleLogWatcher(string logPath)
             _lastInput = null;
         }
 
-        return snapshots;
+        return new ConsolePollResult(snapshots, events, completedMission, startedMission);
     }
 
-    private void PushByte(byte value, List<StatusSnapshot> snapshots)
+    internal static ConsoleEventKind ClassifyLine(string rawLine, out string? completedMission, out string? startedMission)
+    {
+        completedMission = null;
+        startedMission = null;
+        var line = StatusParser.StripTimestamp(rawLine);
+        if (line.Length == 0 || line[0] == '#')
+            return ConsoleEventKind.None;
+
+        // Ignore player chat lines ("<name> :  <message>") so typed keywords cannot spoof events.
+        if (line.Contains(" :  ", StringComparison.Ordinal))
+            return ConsoleEventKind.None;
+
+        var mapMatch = MapLine.Match(line);
+        if (mapMatch.Success)
+        {
+            var map = mapMatch.Groups["map"].Value;
+            return map.StartsWith("mvm_", StringComparison.OrdinalIgnoreCase)
+                ? ConsoleEventKind.MapLoaded
+                : ConsoleEventKind.Disconnected;
+        }
+
+        if (ServerSpawn.IsMatch(line) || ConnectedToServer.IsMatch(line))
+            return ConsoleEventKind.MapLoaded;
+
+        if (DisconnectLine.IsMatch(line))
+            return ConsoleEventKind.Disconnected;
+
+        var completedMatch = CompletedMissionLine.Match(line);
+        if (completedMatch.Success)
+        {
+            completedMission = NormalizeMission(completedMatch.Groups["mission"].Value);
+            return ConsoleEventKind.MissionChanged;
+        }
+
+        var startedMatch = StartedMissionLine.Match(line);
+        if (startedMatch.Success)
+        {
+            startedMission = NormalizeMission(startedMatch.Groups["mission"].Value);
+            return ConsoleEventKind.MissionChanged;
+        }
+
+        if (MissionChangedLine.IsMatch(line))
+            return ConsoleEventKind.MissionChanged;
+
+        if (MissionAnnouncementLine.IsMatch(line))
+            return ConsoleEventKind.MissionAnnouncement;
+
+        if (RosterJoinLeave.IsMatch(line))
+            return ConsoleEventKind.RosterChanged;
+
+        if (VanillaConnected.IsMatch(line) &&
+            !line.StartsWith("Connected to ", StringComparison.OrdinalIgnoreCase) &&
+            !line.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
+            return ConsoleEventKind.RosterChanged;
+
+        return ConsoleEventKind.None;
+    }
+
+    private static string? NormalizeMission(string value)
+    {
+        var trimmed = value.Trim().TrimEnd('.');
+        var slash = trimmed.LastIndexOfAny(['/', '\\']);
+        if (slash >= 0)
+            trimmed = trimmed[(slash + 1)..];
+        if (trimmed.EndsWith(".pop", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[..^4];
+        return trimmed.Length > 0 ? trimmed : null;
+    }
+
+    private void PushByte(byte value, List<StatusSnapshot> snapshots, ref ConsoleEventKind events,
+        ref string? completedMission, ref string? startedMission)
     {
         if (value == (byte)'\n')
         {
             if (!_skipLine)
             {
                 var text = Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length);
+                events |= ClassifyLine(text, out var completed, out var started);
+                if (completed is not null)
+                    completedMission = completed;
+                if (started is not null)
+                    startedMission = started;
                 if (_parser.PushLine(text) is { } snapshot)
                     snapshots.Add(snapshot);
             }
