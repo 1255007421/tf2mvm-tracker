@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tf2MvmCloudAdmin/Tf2MvmCloudAdmin.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tf2MvmCloudAdmin.Tests/Tf2MvmCloudAdmin.Tests.csproj" />
+  </Folder>
+</Solution>

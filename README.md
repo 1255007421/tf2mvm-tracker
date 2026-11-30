@@ -39,6 +39,9 @@
   - 支持 **跟随 Windows 系统 / 深色（Mann Co. Foundry）/ 浅色（Mann Co. Archive）** 一键切换与 GPU 快照交叠渐进过渡动画，同步更新所有窗口标题栏并实时响应系统深浅色变更。
   - **GitHub Releases 自动更新**：支持启动静默检查、点击顶栏版本号手动检查、跳过版本、SHA-256 与 PE 文件头校验，以及带 `.bak` 备份与失败自动回滚的一键原地更新。
   - 原生 Win32 托盘图标实现（零 WinForms 依赖），关闭窗口自动最小化至托盘；配置向导支持默认关闭的开机自启动（静默驻留托盘）。
+- **独立云端管理评价平台（开源可自建）**：
+  - 仓库内 `cloud-admin/` 提供配套的独立 .NET 9 + SQLite Web 管理台，支持严禁手输 SteamID（仅从客户端真实同局上报池选人）、制作者 / 服主 / 管理员 / 评价者多身份最高权重、制作者滑条调权实时预览、正负相抵定级、严格独立人头「可靠玩家」、观察期自动到期与一键熔断保护。
+  - 详细部署与使用教程见 **[云端评价管理平台部署与使用教程](docs/CLOUD_ADMIN_GUIDE.md)**。
 - **隐私安全、兼容 VAC**：
   - 所有本地配置、评价与 SQLite 数据库仅存于 `%LOCALAPPDATA%\Tf2MvmTracker`，RCON 密码与可选云端访问令牌均使用 Windows DPAPI 加密保存；默认关闭云端分级获取，绝不擅自上传用户数据。
   - 仅依赖 TF2 原生控制台命令与日志，不注入进程、不修改游戏内存，保留正常 VAC 启动模式。
@@ -105,6 +108,8 @@ src/Tf2MvmTracker/
 ├── App.xaml                 # 主题样式、分级与难度徽章及全局控件模板
 └── MainWindow.*             # 四视图名录、搜索、排序、分级评价、预警与自动更新调度
 tests/Tf2MvmTracker.Tests/   # 198 项离线单元测试（计数、主题、难度、更新、评价、预警、VPK、云端同步与导出）
+cloud-admin/                 # 开源独立云端评价管理平台（.NET 9 Web API + SQLite + 原生 Web 管理台 + 23 项集成测试）
+docs/CLOUD_ADMIN_GUIDE.md    # 云端评价管理平台自建部署与使用教程（Windows / Linux / Caddy HTTPS）
 ```
 
 ---

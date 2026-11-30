@@ -13,7 +13,7 @@ namespace Tf2MvmTracker.Services;
 
 internal sealed partial class UpdateService
 {
-    public const string Repository = "1255007421/tf2mvm-tracker";
+    public const string Repository = "ReiMariFOREVER225/tf2mvm-tracker";
     public const string ReleaseApi = "https://api.github.com/repos/" + Repository + "/releases/latest";
     public const string LatestReleasePage = "https://github.com/" + Repository + "/releases/latest";
 

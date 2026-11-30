@@ -49,7 +49,7 @@ public sealed class UpdateServiceTests : IDisposable
         const string json = """
             {
               "tag_name": "v2.1.0", "name": "Update 2.1", "body": "# Changes",
-              "html_url": "https://github.com/1255007421/tf2mvm-tracker/releases/tag/v2.1.0",
+              "html_url": "https://github.com/ReiMariFOREVER225/tf2mvm-tracker/releases/tag/v2.1.0",
               "published_at": "2026-11-29T12:34:56Z",
               "assets": [
                 {"name":"tf2-win-x64.zip","browser_download_url":"https://github.com/download/full.zip","size":58000000,"digest":"sha256:aabb"},
@@ -62,7 +62,7 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal("v2.1.0", info.Tag);
         Assert.Equal("Update 2.1", info.Name);
         Assert.Equal("# Changes", info.ReleaseNotes);
-        Assert.Equal("https://github.com/1255007421/tf2mvm-tracker/releases/tag/v2.1.0", info.ReleaseUrl);
+        Assert.Equal("https://github.com/ReiMariFOREVER225/tf2mvm-tracker/releases/tag/v2.1.0", info.ReleaseUrl);
         Assert.Equal(new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero), info.PublishedAt);
         Assert.Equal(new ReleaseAsset("tf2-win-x64.zip", "https://github.com/download/full.zip", 58000000, "sha256:aabb"), info.Asset);
         Assert.Equal("tf2-win-x64-lite.exe", UpdateService.ParseLatestRelease(json, "2.0.0", true)?.Asset?.Name);
