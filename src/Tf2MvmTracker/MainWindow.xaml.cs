@@ -3,18 +3,21 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using Microsoft.Data.Sqlite;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
 using Tf2MvmTracker.Views;
+using Shape = System.Windows.Shapes.Shape;
+using TrackerThemeMode = Tf2MvmTracker.Models.ThemeMode;
 
 namespace Tf2MvmTracker;
 
 public partial class MainWindow : Window
 {
     private readonly ConfigStore _configStore;
+    private readonly ThemeService _themes;
     private readonly StorageService _storage;
     private readonly SessionTracker _sessions;
     private readonly TrackerMonitor _monitor;
@@ -27,17 +30,23 @@ public partial class MainWindow : Window
     private Task? _monitorTask;
     private bool _quitting;
 
-    internal MainWindow(ConfigStore configStore, StorageService storage)
+    internal MainWindow(ConfigStore configStore, StorageService storage, ThemeService themes)
     {
         InitializeComponent();
         WindowTheme.Apply(this);
         FitToWorkArea();
         _configStore = configStore;
+        _alertSoundPlayer = new AlertSoundPlayer(configStore.DataDirectory);
+        _cloudTier = new CloudTierSyncService(storage);
+        _themes = themes;
+        _themes.Changed += UpdateThemeButton;
         _storage = storage;
         _sessions = new SessionTracker(storage);
         _monitor = new TrackerMonitor(_sessions, _steam);
         _detectedSteam = _steam.Detect();
         InitializeRoster();
+        UpdateThemeButton();
+        UpdateVersionButton();
 
         try { _tray = new TrayIconHost(Title, RestoreWindow, () => _ = QuitAsync()); }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
@@ -57,15 +66,18 @@ public partial class MainWindow : Window
 
     internal void Start(bool minimized)
     {
+        Exception? loadError = null;
         try { _config = _configStore.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Show();
-            ShowError("无法读取原有设置。可在配置向导重新保存。", ex);
+            loadError = ex;
         }
 
-        if (!minimized || !_config.SetupCompleted || _tray?.IsRegistered != true)
+        _themes.Apply(_config.Theme, animate: false);
+        if (loadError is not null || !minimized || !_config.SetupCompleted || _tray?.IsRegistered != true)
             Show();
+        if (loadError is not null)
+            ShowError("无法读取原有设置。可在配置向导重新保存。", loadError);
         Dispatcher.BeginInvoke(new Action(() => _ = InitializeSettingsAsync()));
     }
 
@@ -76,7 +88,13 @@ public partial class MainWindow : Window
         _detectedSteam = _steam.Detect();
         RefreshPage();
         if (!_quitting)
+        {
             await RestartMonitorAsync();
+            if (!_quitting && _config.AutoCheckUpdates)
+                _ = CheckForUpdatesOnStartupAsync();
+            if (!_quitting && _config.EnableCloudTierSync && string.IsNullOrEmpty(_cloudStatus))
+                _ = CheckCloudAsync(_config, manual: false);
+        }
     }
 
     private async void OpenSetup(object sender, RoutedEventArgs e)
@@ -91,11 +109,51 @@ public partial class MainWindow : Window
 
     private bool ShowSetup()
     {
-        var wizard = new SetupWizardWindow(_config, _steam.Detect(), _configStore) { Owner = this };
-        if (wizard.ShowDialog() != true)
-            return false;
-        _config = wizard.SavedConfig;
-        return true;
+        var wizard = new SetupWizardWindow(_config, _steam.Detect(), _configStore, _themes, ShowAlertSettings) { Owner = this };
+        _setupOpen = true;
+        try
+        {
+            if (wizard.ShowDialog() != true)
+                return false;
+            _config = wizard.SavedConfig;
+            return true;
+        }
+        finally
+        {
+            _setupOpen = false;
+            _themes.Apply(_config.Theme, animate: true);
+        }
+    }
+
+    private void CycleTheme(object sender, RoutedEventArgs e)
+    {
+        var previous = _config.Theme;
+        var next = previous switch
+        {
+            TrackerThemeMode.System => TrackerThemeMode.Dark,
+            TrackerThemeMode.Dark => TrackerThemeMode.Light,
+            _ => TrackerThemeMode.System
+        };
+        _themes.Apply(next, animate: true);
+        try
+        {
+            var config = _config with { Theme = next };
+            _configStore.Save(config);
+            _config = config;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _themes.Apply(previous, animate: true);
+            SetDetail($"无法保存界面主题。{ex.Message}", isWarning: true);
+        }
+    }
+
+    private void UpdateThemeButton()
+    {
+        var selected = ThemeService.Choices.First(item => item.Mode == _themes.Mode).Name;
+        var effective = _themes.EffectiveTheme == TrackerThemeMode.Dark ? "深色" : "浅色";
+        ThemeButton.Content = $"◐ {selected}";
+        ThemeButton.ToolTip = $"当前生效主题为{effective}。点击切换主题。";
     }
 
     private async Task RestartMonitorAsync()
@@ -113,6 +171,7 @@ public partial class MainWindow : Window
                 return;
             ApplyStatusUpdate(update);
             ApplyRosterUpdate(update);
+            EvaluateRiskAlerts(update.Match);
         });
         _monitorTask = _monitor.RunAsync(_config, progress, stop.Token);
         _ = ReportMonitorFailureAsync(_monitorTask, stop);
@@ -121,10 +180,10 @@ public partial class MainWindow : Window
     private void ApplyStatusUpdate(MonitorUpdate update)
     {
         GameText.Text = $"TF2 · {update.Game}";
-        GameDot.Fill = BrushResource(update.Game == "运行中" ? "Success" : "NeutralDot");
+        GameDot.SetResourceReference(Shape.FillProperty, update.Game == "运行中" ? "Success" : "NeutralDot");
 
         RconText.Text = $"RCON · {update.Rcon}";
-        RconDot.Fill = BrushResource(update.Rcon switch
+        RconDot.SetResourceReference(Shape.FillProperty, update.Rcon switch
         {
             var state when state.StartsWith("已连接", StringComparison.Ordinal) => "Success",
             "未启用" => "NeutralDot",
@@ -136,20 +195,28 @@ public partial class MainWindow : Window
         var hasMap = map is not null;
         MapText.Text = $"MvM · {map ?? "—"}";
         MapText.ToolTip = map;
-        MapPill.Background = BrushResource(hasMap ? "AccentSoft" : "SurfaceSubtle");
-        MapPill.BorderBrush = BrushResource(hasMap ? "AccentSoftBorder" : "BorderSubtle");
-        MapText.Foreground = BrushResource(hasMap ? "Accent" : "InkSecondary");
+        MapPill.SetResourceReference(Border.BackgroundProperty, hasMap ? "AccentSoft" : "SurfaceSubtle");
+        MapPill.SetResourceReference(Border.BorderBrushProperty, hasMap ? "AccentSoftBorder" : "BorderSubtle");
+        MapText.SetResourceReference(TextBlock.ForegroundProperty, hasMap ? "Accent" : "InkSecondary");
 
         SetDetail(update.Detail, isWarning: update.Detail.Length > 0);
     }
 
     private void SetDetail(string text, bool isWarning = false, bool isSuccess = false)
     {
+        if (text.Length == 0 && _pendingUpdate is { } update)
+        {
+            text = $"发现新版本 {VersionLabel(update.Tag)}，可点击顶部版本号查看更新。";
+            isWarning = true;
+        }
+        if (text.Length == 0 && _cloudStatus.Length > 0)
+        {
+            text = _cloudStatus;
+            isSuccess = true;
+        }
         DetailText.Text = text;
-        DetailText.Foreground = BrushResource(isWarning ? "Warning" : isSuccess ? "Success" : "Muted");
+        DetailText.SetResourceReference(TextBlock.ForegroundProperty, isWarning ? "Warning" : isSuccess ? "Success" : "Muted");
     }
-
-    private Brush BrushResource(string key) => (Brush)FindResource(key);
 
     private async Task ReportMonitorFailureAsync(Task task, CancellationTokenSource owner)
     {
@@ -204,7 +271,7 @@ public partial class MainWindow : Window
     {
         if (sender is not FrameworkElement { DataContext: TeammateRecord player })
             return;
-        var detail = new TeammateDetailWindow(player, _storage) { Owner = this };
+        var detail = new TeammateDetailWindow(player, _storage, EditRating) { Owner = this };
         detail.PlayerChanged += RefreshPage;
         detail.ShowDialog();
         if (detail.PlayerDeleted)
@@ -302,6 +369,8 @@ public partial class MainWindow : Window
         if (_quitting)
             return;
         _quitting = true;
+        _updateLifetime.Cancel();
+        _alertSoundPlayer.Dispose();
         _tray?.Dispose();
         await StopMonitorAsync();
         Application.Current.Shutdown();

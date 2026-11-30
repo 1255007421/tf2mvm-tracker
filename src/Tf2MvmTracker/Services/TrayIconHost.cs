@@ -16,6 +16,7 @@ internal sealed class TrayIconHost : IDisposable
     private const uint ExitCommand = 2;
     private const uint NotifyAdd = 0;
     private const uint NotifyDelete = 2;
+    private const uint NotifyModify = 1;
     private const uint NotifySetFocus = 3;
     private const uint NotifySetVersion = 4;
     private const uint NotifyVersion4 = 4;
@@ -56,6 +57,31 @@ internal sealed class TrayIconHost : IDisposable
     }
 
     internal bool IsRegistered { get; private set; }
+
+    internal bool ShowNotification(string title, string message, bool isError)
+    {
+        if (_disposed || !IsRegistered)
+            return false;
+        var data = IconData();
+        data.Flags = 0x10; // NIF_INFO
+        data.InfoTitle = TruncateNotification(title, 63);
+        data.Info = TruncateNotification(message, 255);
+        data.InfoFlags = (isError ? 3u : 2u) | 0x10; // NIIF_ERROR or NIIF_WARNING, plus NIIF_NOSOUND
+        return ShellNotifyIcon(NotifyModify, ref data);
+    }
+
+    internal static string TruncateNotification(string value, int limit)
+    {
+        if (limit <= 0)
+            return "";
+        value = value.Replace("\0", "");
+        if (value.Length <= limit)
+            return value;
+        var end = limit - 1;
+        if (end > 0 && char.IsHighSurrogate(value[end - 1]))
+            end--;
+        return value[..end] + "…";
+    }
 
     private void RegisterIcon()
     {

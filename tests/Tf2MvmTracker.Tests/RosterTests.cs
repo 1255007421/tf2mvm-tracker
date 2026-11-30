@@ -210,7 +210,7 @@ public sealed class RosterTests : IDisposable
         Assert.Contains($"TF2 MvM 队友名录 · {day:yyyy-MM-dd}", html);
         Assert.Contains("当天地图与任务", html);
         Assert.Contains("class=\"friend-pill\"", html);
-        Assert.Contains("class=\"mission-tag\">intermediate</td>", html);
+        Assert.Contains("title=\"intermediate\"><span class=\"difficulty diff-int\">INT</span>intermediate</td>", html);
     }
 
     private static StatusSnapshot Snapshot(string map, string host = "官方服务器") =>

@@ -5,8 +5,8 @@
 <h1 align="center">TF2 MvM 队友记录器 (TF2 MvM Teammate Tracker)</h1>
 
 <p align="center">
-  一款面向 Windows 的 <strong>Team Fortress 2 · Mann vs. Machine (MvM)</strong> 同局队友本地记录工具。<br/>
-  自动识别 <code>mvm_</code> 地图中的队友，支持实时名单、历史名录、好友标签、按日查询与 HTML、Excel、CSV 导出。
+  一款面向 Windows 的 <strong>Team Fortress 2 · Mann vs. Machine (MvM)</strong> 同局队友记录与评价工具。<br/>
+  自动识别 <code>mvm_</code> 地图中的队友，支持实时名单、队友分级评价、红/橙风险进局弹窗与 MvM 音效、深浅双主题渐进切换、任务难度高亮、自动更新与多格式导出。
 </p>
 
 <p align="center">
@@ -21,26 +21,26 @@
 
 ---
 
-## v1.5.0 核心特性
+## v2.0.0 核心特性
 
 - **仅在 MvM 地图生效**：自动判断当前地图是否为 `mvm_*`，过滤机器人与本人账号，仅记录真人队友。
 - **双通道捕获**：
   - **本机 RCON 自动通道**通过控制台日志感知进服、换图、玩家进出与任务事件。RCON 已启用时，MvM 对局内每 45 秒补查一次 `status`，用于感知无人进出时的波次与时长变化。离开 MvM 或关闭 TF2 后停止心跳。
   - **手动 / 备用通道（控制台日志 + 游戏内热键）**：实时监听 `tf/console.log`，按设定的热键（默认 `INS`，可选 `PGUP`/`PGDN`/`HOME`/`END`/`DEL`）即可随时手动记录。
-- **完整队友名录与快速操作**：
-  - 分界面切换 **当前对局**（即时显示正在同局的真人队友和当前计数资格）、**历史名录**（汇总已达标对局）与 **按日查询**（按本地日期查询当天同玩的队友与任务明细）。
-  - **自动同步本机 Steam 好友**：直接从本地 Steam 配置（`userdata/<AccountID>/config/localconfig.vdf`）读取当前账号的好友列表，无需联网或 API Key，在所有界面、详情弹窗与导出报表中醒目标出「★ 好友」徽章，并支持在任意界面一键勾选「仅看 Steam 好友」筛选。
-  - 记录最新昵称、等宽 `SteamID64`、首次/最近遇到时间、地图数与最近地图。
-  - 支持 `Ctrl+F` 实时搜索（昵称 / SteamID64 / 地图）、`Esc` 清空、任意列点击排序。
-  - 每行一键 **网页打开**、**Steam 客户端直达**（`steam://url/SteamIDPage/...`）、**复制主页链接**，以及 **更多** 查看该队友的完整「地图 / 任务 / 时间段 / 服务器」历史记录。
-  - 支持顶栏一键 **清空记录**（带二次确认）及在详情弹窗内单独 **删除此人记录**。
-  - 支持导出当前筛选与排序结果为三种格式：**HTML 离线可视化报表（推荐，自带搜索/排序/可展开查看每人的地图任务时间与一键直达 Steam 按钮）**、**美化 Excel 表格（`.xlsx`，自动列宽/冻结表头/17 位 SteamID 防科学计数法/可点击超链接）** 与 **UTF-8 BOM CSV**。
-- **TF2 MvM 工业风格 UI & 轻量托盘驻留**：
-  - 采用 Mann Co. 暖炭灰钢板 + 琥珀橙视觉主题，附带专属多尺寸 MvM 图标。
-  - 原生 Win32 托盘图标实现（零 WinForms 依赖），关闭窗口自动最小化至托盘，双击恢复、右键退出。
-  - 可在配置向导启用开机自启动，登录 Windows 后静默驻留托盘。默认关闭。
-- **纯本地、隐私安全、兼容 VAC**：
-  - 所有配置与 SQLite 数据库仅存于本机 `%LOCALAPPDATA%\Tf2MvmTracker`，RCON 密码使用 Windows DPAPI 加密保存。
+- **四视图名录与完整队友评价体系**：
+  - 顶部主栏切换 **当前对局**（实时同局真人队友与当前计数资格）、**历史名录**（汇总已达标对局）、**按日查询**（按本地日期查看当天同玩队友与任务明细）与 **队友评价**（集中管理红/橙/黄/绿本地评价与可选云端分级，支持分级筛选、JSON/CSV 导出与 JSON 合并导入）。
+  - **队友分级与快捷评价**：支持为队友标记 **红 / 橙 / 黄 / 绿** 四级风险分级与自定义原因（支持快捷 MvM 原因短语），每行操作列提供 `网页 | Steam | 评价 | 更多`，右键行菜单可快速复制 Steam 主页链接与 `SteamID64`。清空对局历史或删除单人记录时保留已保存的评价。
+  - **红/橙风险进局预警弹窗与 TF2 MvM 音效**：当红、橙风险等级队友出现在当前对局时，通过 Windows 原生通知弹窗提醒（不抢占游戏焦点、同局每人限提醒 1 次、可自定义标题/正文模板及 `{player}/{level}/{reason}/{source}/{map}` 变量，可随时关闭）；默认离线从本机 TF2 `tf2_sound_misc_dir.vpk` 提取经典 MvM 警报音效（缺失时自动使用内置无版权合成警示音兜底），并支持上传自定义 `.wav / .mp3` 音频、调节音量与试听。
+  - **可选云端分级同步（默认关闭）**：可在「预警与云端设置」中手动开启并配置自建云端服务地址与可选访问令牌（DPAPI 加密）；开启后每次启动自动检查云端分级库版本，有新版本自动更新，无新版本在底端状态栏提示“已是最新版本”。列表展示本地评价优先（悬停同时查看云端参考），预警默认取更高风险并提供「本地评价覆盖云端预警」开关。
+  - **自动同步本机 Steam 好友**：直接从本地 Steam 配置（`userdata/<AccountID>/config/localconfig.vdf`）读取当前账号的好友列表，无需联网或 API Key，在所有界面、详情弹窗与导出报表中醒目标出「★ 好友」徽章，并支持一键勾选「仅看 Steam 好友」筛选。
+  - **任务难度高着重标出**：自动识别任务名中的 `NORM / INT / ADV / EXP / MAS / CLICK` 难度关键词，在当前对局栏、队友详情弹窗「任务」列与 HTML 导出报表中以高对比度双主题徽章醒目标出。
+  - 支持 `Ctrl+F` 实时搜索（昵称 / SteamID64 / 地图 / 难度 / 评价原因与分级）、`Esc` 清空、任意列点击排序，以及 **HTML 离线可视化报表**、**美化 Excel（`.xlsx`）** 与 **UTF-8 BOM CSV** 导出。
+- **双主题渐进换肤、自动更新与轻量托盘**：
+  - 支持 **跟随 Windows 系统 / 深色（Mann Co. Foundry）/ 浅色（Mann Co. Archive）** 一键切换与 GPU 快照交叠渐进过渡动画，同步更新所有窗口标题栏并实时响应系统深浅色变更。
+  - **GitHub Releases 自动更新**：支持启动静默检查、点击顶栏版本号手动检查、跳过版本、SHA-256 与 PE 文件头校验，以及带 `.bak` 备份与失败自动回滚的一键原地更新。
+  - 原生 Win32 托盘图标实现（零 WinForms 依赖），关闭窗口自动最小化至托盘；配置向导支持默认关闭的开机自启动（静默驻留托盘）。
+- **隐私安全、兼容 VAC**：
+  - 所有本地配置、评价与 SQLite 数据库仅存于 `%LOCALAPPDATA%\Tf2MvmTracker`，RCON 密码与可选云端访问令牌均使用 Windows DPAPI 加密保存；默认关闭云端分级获取，绝不擅自上传用户数据。
   - 仅依赖 TF2 原生控制台命令与日志，不注入进程、不修改游戏内存，保留正常 VAC 启动模式。
 
 ---
@@ -86,8 +86,8 @@ dotnet test
 
 | 版本 | 产物路径 | 体积（约） | 运行要求 |
 | --- | --- | ---: | --- |
-| 轻量版（推荐） | `publish\win-x64-lite\Tf2MvmTracker.exe` | 2.70 MB | 体积小巧、启动快；需已安装 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0) |
-| 独立版 | `publish\win-x64\Tf2MvmTracker.exe` | 58.25 MB | 内含压缩后的 .NET 运行时，未装运行环境时开箱即用 |
+| 轻量版（推荐） | `publish\win-x64-lite\Tf2MvmTracker.exe` | 2.94 MB | 体积小巧、启动快；需已安装 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0) |
+| 独立版 | `publish\win-x64\Tf2MvmTracker.exe` | 58.34 MB | 内含压缩后的 .NET 运行时，未装运行环境时开箱即用 |
 
 > 若需发布到自定义目录，可执行 `.\publish.bat <输出目录>`。
 
@@ -98,12 +98,13 @@ dotnet test
 ```text
 src/Tf2MvmTracker/
 ├── Assets/                  # 多尺寸 app.ico 与 128px emblem.png
-├── Models/                  # 配置、status 快照、队友名录与地图任务历史模型
-├── Services/                # 对局计数、RCON、日志监听、SQLite、导出与开机自启动
-├── Views/                   # 配置向导、队友详情、深色日历与窗口主题
-├── App.xaml                 # Mann Co. Foundry 主题样式与资源字典
-└── MainWindow.*             # 四个名录视图、搜索、排序、清空与导出
-tests/Tf2MvmTracker.Tests/   # 对局边界、好友迁移、按日查询、启动设置、捕获与导出测试
+├── Models/                  # 配置、status 快照、队友名录、难度、分级评价与更新模型
+├── Services/                # 对局计数、RCON、日志监听、SQLite、主题、VPK音效、预警、云端同步、自动更新与导出
+├── Themes/                  # 深色（Mann Co. Foundry）与浅色（Mann Co. Archive）动态色板
+├── Views/                   # 配置向导、队友详情、评价弹窗、预警与云端设置、软件更新与日历样式
+├── App.xaml                 # 主题样式、分级与难度徽章及全局控件模板
+└── MainWindow.*             # 四视图名录、搜索、排序、分级评价、预警与自动更新调度
+tests/Tf2MvmTracker.Tests/   # 198 项离线单元测试（计数、主题、难度、更新、评价、预警、VPK、云端同步与导出）
 ```
 
 ---

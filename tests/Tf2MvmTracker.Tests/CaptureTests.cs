@@ -127,7 +127,7 @@ public sealed class CaptureTests
             Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", html);
             Assert.Contains("steam://url/SteamIDPage/76561197960265740", html);
             Assert.Contains("mvm_decoy", html);
-            Assert.Contains("class=\"mission-tag\">norm</td>", html);
+            Assert.Contains("title=\"norm\"><span class=\"difficulty diff-norm\">NORM</span>norm</td>", html);
             Assert.DoesNotContain("mvm_decoy_norm", html);
             Assert.Contains("★ 好友", html);
             Assert.Contains("data-more=", html);

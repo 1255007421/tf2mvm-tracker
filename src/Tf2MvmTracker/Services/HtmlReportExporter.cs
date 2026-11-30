@@ -374,7 +374,27 @@ public static class HtmlReportExporter
   }
   .sub-table th { background: var(--surface); color: var(--muted); font-size: 11.5px; }
   .sub-table tr:last-child td { border-bottom: none; }
-  .mission-tag { color: var(--accent); font-weight: 600; }
+  .difficulty {
+    display: inline-block;
+    margin-inline-end: 0.5em;
+    padding: 0 5px;
+    border: 1px solid;
+    border-radius: 4px;
+    font: 600 10.5px/1.6 "Cascadia Mono", Consolas, monospace;
+    vertical-align: baseline;
+  }
+  .diff-norm { color: #235D52; background: #E5F3EE; border-color: #A5CDC0; }
+  [data-theme="dark"] .diff-norm { color: #9FE0CA; background: #20352F; border-color: #487263; }
+  .diff-int { color: #18588B; background: #E6F2FC; border-color: #A8CBEA; }
+  [data-theme="dark"] .diff-int { color: #A4D5FF; background: #203449; border-color: #45688B; }
+  .diff-adv { color: #805006; background: #FCEDD4; border-color: #DFBC7B; }
+  [data-theme="dark"] .diff-adv { color: #FFD17E; background: #432F19; border-color: #896639; }
+  .diff-exp { color: #9A391E; background: #FCEBE3; border-color: #E5AC98; }
+  [data-theme="dark"] .diff-exp { color: #FFAD91; background: #492A20; border-color: #975642; }
+  .diff-mas { color: #9C243A; background: #FAE7EB; border-color: #DFA1AD; }
+  [data-theme="dark"] .diff-mas { color: #FFA6AD; background: #4A232B; border-color: #994D59; }
+  .diff-click { color: #84216E; background: #F8E7F5; border-color: #D6A0CB; }
+  [data-theme="dark"] .diff-click { color: #FAB3EF; background: #432444; border-color: #8D518B; }
   .empty {
     padding: 44px 20px;
     text-align: center;
@@ -404,6 +424,7 @@ public static class HtmlReportExporter
       --accent-soft: #fff6e6; --accent-border: #d8a657; --steam-id: #222;
     }
     .toolbar, .top-actions, .actions, th:last-child, td:last-child { display: none !important; }
+    [data-theme] .difficulty { color: var(--ink); background: transparent; border-color: var(--border); }
     .wrap { padding: 12px; }
   }
 </style>
@@ -516,10 +537,14 @@ public static class HtmlReportExporter
                 foreach (var item in encounters![player.SteamId64])
                 {
                     var eMap = WebUtility.HtmlEncode(item.Map);
-                    var eMission = WebUtility.HtmlEncode(item.MissionDisplay);
+                    var mission = item.ParsedMission;
+                    var eMission = WebUtility.HtmlEncode(mission.CleanTitle);
+                    var eMissionTitle = WebUtility.HtmlEncode(mission.DisplayName);
+                    var label = mission.DifficultyLabel;
+                    var badge = label.Length == 0 ? "" : $"<span class=\"difficulty diff-{label.ToLowerInvariant()}\">{label}</span>";
                     var eTime = WebUtility.HtmlEncode(item.TimeRange);
                     var eServer = WebUtility.HtmlEncode(item.ServerDisplay);
-                    sb.Append($"<tr><td>{eMap}</td><td class=\"mission-tag\">{eMission}</td><td class=\"mono\">{eTime}</td><td class=\"time-muted\">{eServer}</td></tr>");
+                    sb.Append($"<tr><td>{eMap}</td><td title=\"{eMissionTitle}\">{badge}{eMission}</td><td class=\"mono\">{eTime}</td><td class=\"time-muted\">{eServer}</td></tr>");
                 }
 
                 sb.AppendLine("</tbody></table></td></tr>");

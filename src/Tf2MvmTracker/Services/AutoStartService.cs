@@ -52,7 +52,7 @@ internal sealed class AutoStartService(Func<string?> read, Action<string?> write
         }
     }
 
-    private static bool IsDevelopmentHost(string? executable) =>
+    internal static bool IsDevelopmentHost(string? executable) =>
         string.Equals(Path.GetFileName(executable), "dotnet.exe", StringComparison.OrdinalIgnoreCase);
 
     private static string? ReadRegistry()

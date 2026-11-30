@@ -3,7 +3,7 @@ using Tf2MvmTracker.Models;
 
 namespace Tf2MvmTracker.Services;
 
-public sealed class StorageService
+public sealed partial class StorageService
 {
     private readonly string _connectionString;
 
@@ -36,7 +36,10 @@ public sealed class StorageService
                 steamid64 INTEGER NOT NULL REFERENCES players(steamid64),
                 PRIMARY KEY (session_id, steamid64)
             );
+            CREATE INDEX IF NOT EXISTS session_players_by_player ON session_players(steamid64, session_id);
             """;
+        command.ExecuteNonQuery();
+        command.CommandText = RatingSchema;
         command.ExecuteNonQuery();
         EnsureColumns(transaction, "sessions", ("mission", "TEXT NOT NULL DEFAULT ''"),
             ("hostname", "TEXT NOT NULL DEFAULT ''"), ("is_closed", "INTEGER NOT NULL DEFAULT 0"));
@@ -52,7 +55,7 @@ public sealed class StorageService
     }
 
     public IReadOnlyList<TeammateRecord> ReadPlayers(IReadOnlySet<long>? steamFriends = null) =>
-        ReadPlayersWhere("match_count > 0", steamFriends);
+        AttachRatings(ReadPlayersWhere("match_count > 0", steamFriends, includeDifficulty: true));
 
     internal IReadOnlyList<TeammateRecord> ReadCurrentPlayers(CurrentMatch match, IReadOnlySet<long>? steamFriends = null)
     {
@@ -61,21 +64,30 @@ public sealed class StorageService
 
         var ids = string.Join(",", match.Players.Select(p => p.SteamId64.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var saved = ReadPlayersWhere($"steamid64 IN ({ids})", steamFriends).ToDictionary(p => p.SteamId64);
-        return match.Players.Select(p =>
+        return AttachRatings(match.Players.Select(p =>
         {
             var record = saved.GetValueOrDefault(p.SteamId64);
             return new TeammateRecord(p.SteamId64, p.Nickname, p.FirstSeen, p.LastSeen,
                 record?.MatchCount ?? 0, match.Map, steamFriends?.Contains(p.SteamId64) == true);
-        }).ToList();
+        }).ToList());
     }
 
-    private IReadOnlyList<TeammateRecord> ReadPlayersWhere(string condition, IReadOnlySet<long>? steamFriends = null)
+    private IReadOnlyList<TeammateRecord> ReadPlayersWhere(string condition, IReadOnlySet<long>? steamFriends,
+        bool includeDifficulty = false)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
+        var latestSession = includeDifficulty ? """
+            LEFT JOIN sessions recent ON recent.id = (
+                SELECT s.id FROM session_players sp JOIN sessions s ON s.id = sp.session_id
+                WHERE sp.steamid64 = p.steamid64
+                ORDER BY s.last_seen_at DESC, s.id DESC LIMIT 1
+            )
+            """ : "";
+        var missionColumns = includeDifficulty ? ", recent.map, recent.mission" : "";
         command.CommandText = $"""
-            SELECT steamid64, nickname, first_seen, last_seen, match_count, last_map
-            FROM players WHERE {condition} ORDER BY last_seen DESC, steamid64;
+            SELECT p.steamid64, p.nickname, p.first_seen, p.last_seen, p.match_count, p.last_map{missionColumns}
+            FROM players p {latestSession} WHERE {condition} ORDER BY p.last_seen DESC, p.steamid64;
             """;
         using var reader = command.ExecuteReader();
         var players = new List<TeammateRecord>();
@@ -85,7 +97,12 @@ public sealed class StorageService
             players.Add(new TeammateRecord(id, reader.GetString(1),
                 DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
                 DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)),
-                reader.GetInt32(4), reader.GetString(5), steamFriends?.Contains(id) == true));
+                reader.GetInt32(4), reader.GetString(5), steamFriends?.Contains(id) == true)
+            {
+                RecentDifficulty = includeDifficulty && !reader.IsDBNull(7)
+                    ? MissionNameFormatter.Parse(reader.GetString(6), reader.GetString(7)).Difficulty
+                    : MissionDifficulty.None
+            });
         }
 
         return players;
@@ -131,10 +148,11 @@ public sealed class StorageService
             return new TeammateRecord(pair.Key, name, encounters.Min(e => e.StartedAt),
                 encounters.Max(e => e.LastSeenAt), encounters.Count, encounters[0].Map, friend)
             {
-                MapSummary = string.Join(" · ", encounters.Select(e => $"{e.Map} / {e.MissionDisplay}").Distinct())
+                MapSummary = string.Join(" · ", encounters.Select(e => $"{e.Map} / {e.MissionDisplay}").Distinct()),
+                RecentDifficulty = encounters.Max(e => e.Difficulty)
             };
         }).ToList();
-        return new(players, teammates.ToDictionary(pair => pair.Key,
+        return new(AttachRatings(players), teammates.ToDictionary(pair => pair.Key,
             pair => (IReadOnlyList<TeammateEncounter>)pair.Value.Encounters));
     }
 

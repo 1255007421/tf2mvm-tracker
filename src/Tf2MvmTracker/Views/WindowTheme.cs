@@ -4,7 +4,6 @@ using System.Windows.Interop;
 
 namespace Tf2MvmTracker.Views;
 
-/// <summary>Presentation-only helper: asks DWM for a dark, warm-charcoal caption to match the MvM theme.</summary>
 internal static class WindowTheme
 {
     private const int UseImmersiveDarkMode = 20;
@@ -12,21 +11,32 @@ internal static class WindowTheme
     private const int CaptionColor = 35;
     private const int TextColor = 36;
 
-    // COLORREF is 0x00BBGGRR.
-    private const int Caption = 0x000F1417; // #17140F
-    private const int Text = 0x00E0ECF3;    // #F3ECE0
-    private const int Border = 0x00373F4A;  // #4A3F37
+    private static bool _isDark = true;
 
-    internal static void Apply(Window window) => window.SourceInitialized += (_, _) =>
+    internal static void Apply(Window window)
+    {
+        window.SourceInitialized += (_, _) => ApplyNow(window, _isDark);
+        ApplyNow(window, _isDark);
+    }
+
+    internal static void UpdateOpenWindows(Application application, bool isDark)
+    {
+        _isDark = isDark;
+        foreach (Window window in application.Windows)
+            ApplyNow(window, isDark);
+    }
+
+    internal static void ApplyNow(Window window, bool isDark)
     {
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == 0)
             return;
-        Set(handle, UseImmersiveDarkMode, 1);
-        Set(handle, CaptionColor, Caption);
-        Set(handle, TextColor, Text);
-        Set(handle, BorderColor, Border);
-    };
+        Set(handle, UseImmersiveDarkMode, isDark ? 1 : 0);
+        // COLORREF stores colors as 0x00BBGGRR.
+        Set(handle, CaptionColor, isDark ? 0x000F1417 : 0x00EAF1F4);
+        Set(handle, TextColor, isDark ? 0x00E0ECF3 : 0x0013191E);
+        Set(handle, BorderColor, isDark ? 0x00373F4A : 0x00C2CFD8);
+    }
 
     private static void Set(nint handle, int attribute, int value)
     {

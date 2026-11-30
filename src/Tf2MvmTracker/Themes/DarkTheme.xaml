@@ -1,0 +1,129 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        Palette: "Mann Co. Foundry" — warm charcoal steel, amber/brass highlights,
+        RED / BLU team accents. All text/background pairs meet WCAG AA (most AAA).
+    -->
+    <SolidColorBrush x:Key="Canvas" Color="#17140F"/>
+    <SolidColorBrush x:Key="CanvasDeep" Color="#110F0B"/>
+    <SolidColorBrush x:Key="Surface" Color="#221E19"/>
+    <SolidColorBrush x:Key="SurfaceRaised" Color="#2A251F"/>
+    <SolidColorBrush x:Key="SurfaceSubtle" Color="#2B2620"/>
+    <SolidColorBrush x:Key="SurfaceHover" Color="#342E27"/>
+    <SolidColorBrush x:Key="SurfacePressed" Color="#3E372F"/>
+    <SolidColorBrush x:Key="HeaderFill" Color="#1C1915"/>
+    <SolidColorBrush x:Key="Ink" Color="#F3ECE0"/>
+    <SolidColorBrush x:Key="InkSecondary" Color="#D6CBBB"/>
+    <SolidColorBrush x:Key="Muted" Color="#A79A8A"/>
+    <SolidColorBrush x:Key="Placeholder" Color="#8A7E70"/>
+    <SolidColorBrush x:Key="Border" Color="#4A4037"/>
+    <SolidColorBrush x:Key="BorderStrong" Color="#5E5246"/>
+    <SolidColorBrush x:Key="BorderSubtle" Color="#352E27"/>
+    <SolidColorBrush x:Key="Accent" Color="#F2A33A"/>
+    <SolidColorBrush x:Key="AccentHover" Color="#FFB757"/>
+    <SolidColorBrush x:Key="AccentPressed" Color="#D88B22"/>
+    <SolidColorBrush x:Key="AccentInk" Color="#1E1407"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#3B2D1B"/>
+    <SolidColorBrush x:Key="AccentSoftHover" Color="#4A381F"/>
+    <SolidColorBrush x:Key="AccentSoftBorder" Color="#7D5A2A"/>
+    <SolidColorBrush x:Key="SelectionFill" Color="#3A2F21"/>
+    <SolidColorBrush x:Key="RowAlt" Color="#25211C"/>
+    <SolidColorBrush x:Key="RowHover" Color="#2F2922"/>
+    <SolidColorBrush x:Key="Blu" Color="#8FB4D9"/>
+    <SolidColorBrush x:Key="BluSoft" Color="#1F2A35"/>
+    <SolidColorBrush x:Key="BluSoftHover" Color="#28374A"/>
+    <SolidColorBrush x:Key="BluBorder" Color="#3F5872"/>
+    <SolidColorBrush x:Key="SteamIdInk" Color="#B9CDE0"/>
+    <SolidColorBrush x:Key="Red" Color="#C9483F"/>
+    <SolidColorBrush x:Key="Success" Color="#7BD389"/>
+    <SolidColorBrush x:Key="SuccessSoft" Color="#1E3122"/>
+    <SolidColorBrush x:Key="SuccessBorder" Color="#3D6B47"/>
+    <SolidColorBrush x:Key="Warning" Color="#F4C55B"/>
+    <SolidColorBrush x:Key="WarningSoft" Color="#33291A"/>
+    <SolidColorBrush x:Key="WarningBorder" Color="#7A6029"/>
+    <SolidColorBrush x:Key="Danger" Color="#F07167"/>
+    <SolidColorBrush x:Key="DangerSoft" Color="#3A1F1C"/>
+    <SolidColorBrush x:Key="NeutralDot" Color="#7F7367"/>
+
+    <SolidColorBrush x:Key="ToolTipFill" Color="#2E2822"/>
+    <SolidColorBrush x:Key="DangerButtonFill" Color="#2D1B19"/>
+    <SolidColorBrush x:Key="DangerBorder" Color="#6E342E"/>
+    <SolidColorBrush x:Key="DangerHover" Color="#3F211E"/>
+    <SolidColorBrush x:Key="DangerPressed" Color="#4C2622"/>
+    <SolidColorBrush x:Key="ComboPopupFill" Color="#2A251F"/>
+    <SolidColorBrush x:Key="ScrollThumbFill" Color="#5A4F44"/>
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#7A6B5C"/>
+    <SolidColorBrush x:Key="StepBadgeBorder" Color="#FFC978"/>
+    <SolidColorBrush x:Key="EmblemVisor" Color="#1B1713"/>
+    <SolidColorBrush x:Key="EmblemGlint" Color="#FFE3A8"/>
+    <SolidColorBrush x:Key="DiffNormFg" Color="#9FE0CA"/>
+    <SolidColorBrush x:Key="DiffNormBg" Color="#20352F"/>
+    <SolidColorBrush x:Key="DiffNormBorder" Color="#487263"/>
+    <SolidColorBrush x:Key="DiffIntFg" Color="#A4D5FF"/>
+    <SolidColorBrush x:Key="DiffIntBg" Color="#203449"/>
+    <SolidColorBrush x:Key="DiffIntBorder" Color="#45688B"/>
+    <SolidColorBrush x:Key="DiffAdvFg" Color="#FFD17E"/>
+    <SolidColorBrush x:Key="DiffAdvBg" Color="#432F19"/>
+    <SolidColorBrush x:Key="DiffAdvBorder" Color="#896639"/>
+    <SolidColorBrush x:Key="DiffExpFg" Color="#FFAD91"/>
+    <SolidColorBrush x:Key="DiffExpBg" Color="#492A20"/>
+    <SolidColorBrush x:Key="DiffExpBorder" Color="#975642"/>
+    <SolidColorBrush x:Key="DiffMasFg" Color="#FFA6AD"/>
+    <SolidColorBrush x:Key="DiffMasBg" Color="#4A232B"/>
+    <SolidColorBrush x:Key="DiffMasBorder" Color="#994D59"/>
+    <SolidColorBrush x:Key="DiffClickFg" Color="#FAB3EF"/>
+    <SolidColorBrush x:Key="DiffClickBg" Color="#432444"/>
+    <SolidColorBrush x:Key="DiffClickBorder" Color="#8D518B"/>
+
+    <SolidColorBrush x:Key="TierRedFg" Color="#FF9DA1"/>
+    <SolidColorBrush x:Key="TierRedBg" Color="#501D24"/>
+    <SolidColorBrush x:Key="TierRedBorder" Color="#A8535A"/>
+    <SolidColorBrush x:Key="TierOrangeFg" Color="#FFC18B"/>
+    <SolidColorBrush x:Key="TierOrangeBg" Color="#48291D"/>
+    <SolidColorBrush x:Key="TierOrangeBorder" Color="#9E5C3B"/>
+    <SolidColorBrush x:Key="TierYellowFg" Color="#F7DF86"/>
+    <SolidColorBrush x:Key="TierYellowBg" Color="#39331A"/>
+    <SolidColorBrush x:Key="TierYellowBorder" Color="#8B7840"/>
+    <SolidColorBrush x:Key="TierGreenFg" Color="#C5DF9B"/>
+    <SolidColorBrush x:Key="TierGreenBg" Color="#293821"/>
+    <SolidColorBrush x:Key="TierGreenBorder" Color="#648155"/>
+    <SolidColorBrush x:Key="TierReliableFg" Color="#7FD3FF"/>
+    <SolidColorBrush x:Key="TierReliableBg" Color="#163044"/>
+    <SolidColorBrush x:Key="TierReliableBorder" Color="#3B86B8"/>
+
+    <!-- Mann Co. hazard stripe band (amber / soot diagonal) -->
+    <LinearGradientBrush x:Key="HazardStripe" MappingMode="Absolute" SpreadMethod="Repeat"
+                         StartPoint="0,0" EndPoint="9,9">
+        <GradientStop Color="#F2A33A" Offset="0"/>
+        <GradientStop Color="#F2A33A" Offset="0.5"/>
+        <GradientStop Color="#1E1A15" Offset="0.5"/>
+        <GradientStop Color="#1E1A15" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Brushed steel header plate -->
+    <LinearGradientBrush x:Key="SteelPlate" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2A251F" Offset="0"/>
+        <GradientStop Color="#1F1B17" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Vector emblem: gear ring around a robot visor (matches app.ico) -->
+    <DrawingImage x:Key="MvmEmblem">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="{StaticResource ToolTipFill}">
+                    <GeometryDrawing.Pen><Pen Brush="{StaticResource BorderStrong}" Thickness="1"/></GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0.5,0.5,39,39" RadiusX="9" RadiusY="9"/></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{StaticResource Accent}"
+                                 Geometry="M16.28,8.56 L16.78,4.72 L23.22,4.72 L23.72,8.56 L25.88,9.46 L28.95,7.10 L33.50,11.65 L31.14,14.72 L32.04,16.88 L35.88,17.38 L35.88,23.82 L32.04,24.32 L31.14,26.48 L33.50,29.55 L28.95,34.10 L25.88,31.74 L23.72,32.64 L23.22,36.48 L16.78,36.48 L16.28,32.64 L14.12,31.74 L11.05,34.10 L6.50,29.55 L8.86,26.48 L7.96,24.32 L4.12,23.82 L4.12,17.38 L7.96,16.88 L8.86,14.72 L6.50,11.65 L11.05,7.10 L14.12,9.46 Z"/>
+                <GeometryDrawing Brush="{StaticResource EmblemVisor}">
+                    <GeometryDrawing.Geometry><EllipseGeometry Center="20,20.6" RadiusX="8.4" RadiusY="8.4"/></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{StaticResource EmblemGlint}">
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="13.8,18.8,12.4,3.6" RadiusX="1.8" RadiusY="1.8"/></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+</ResourceDictionary>

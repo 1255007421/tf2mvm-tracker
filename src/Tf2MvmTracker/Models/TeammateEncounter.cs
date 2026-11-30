@@ -14,6 +14,11 @@ public sealed record TeammateEncounter(
     public DateTime StartedLocal => StartedAt.LocalDateTime;
     public DateTime LastSeenLocal => LastSeenAt.LocalDateTime;
     public string MissionDisplay => MissionNameFormatter.Format(Map, Mission);
+    public ParsedMission ParsedMission => MissionNameFormatter.Parse(Map, Mission);
+    public MissionDifficulty Difficulty => ParsedMission.Difficulty;
+    public string DifficultyLabel => ParsedMission.DifficultyLabel;
+    public bool HasDifficulty => Difficulty != MissionDifficulty.None;
+    public string MissionCleanTitle => ParsedMission.CleanTitle;
     public string ServerDisplay => string.IsNullOrWhiteSpace(ServerName) ? "—" : ServerName;
 
     public string TimeRange

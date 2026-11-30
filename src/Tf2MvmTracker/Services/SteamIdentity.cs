@@ -22,5 +22,7 @@ public static class SteamIdentity
 
     public static long? ParseSteamId64(string value) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) &&
-        id > BaseId && id <= BaseId + uint.MaxValue ? id : null;
+        IsIndividualSteamId64(id) ? id : null;
+
+    internal static bool IsIndividualSteamId64(long id) => id > BaseId && id <= BaseId + uint.MaxValue;
 }

@@ -3,27 +3,34 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
+using TrackerThemeMode = Tf2MvmTracker.Models.ThemeMode;
 
 namespace Tf2MvmTracker.Views;
 
 public partial class SetupWizardWindow : Window
 {
     private readonly ConfigStore _store;
+    private readonly ThemeService _themes;
+    private readonly Func<Window, AppConfig?>? _alertSettings;
     private readonly AutoStartService _autoStart = new();
     private int _port;
     private string _password = "";
 
-    internal SetupWizardWindow(AppConfig current, SteamEnvironment detected, ConfigStore store)
+    internal SetupWizardWindow(AppConfig current, SteamEnvironment detected, ConfigStore store, ThemeService themes,
+        Func<Window, AppConfig?>? alertSettings = null)
     {
+        _themes = themes;
+        _alertSettings = alertSettings;
         InitializeComponent();
         WindowTheme.Apply(this);
         FitToWorkArea();
         _store = store;
         SavedConfig = current;
+        AlertSettingsButton.Visibility = alertSettings is null ? Visibility.Collapsed : Visibility.Visible;
         TfPathBox.Text = string.IsNullOrWhiteSpace(current.TfPath) ? detected.TfPath : current.TfPath;
         SteamIdBox.Text = current.SteamIdOverride?.ToString(CultureInfo.InvariantCulture) ?? "";
         ApplyDetectedSteamId(detected.SteamId64);
@@ -37,6 +44,9 @@ public partial class SetupWizardWindow : Window
         }
         EnableRconBox.IsChecked = !current.SetupCompleted || current.EnableRcon;
         StartWithWindowsBox.IsChecked = current.StartWithWindows;
+        ThemeBox.ItemsSource = ThemeService.Choices;
+        ThemeBox.SelectedValue = current.Theme;
+        AutoCheckUpdatesBox.IsChecked = current.AutoCheckUpdates;
         RefreshOptions();
     }
 
@@ -50,6 +60,19 @@ public partial class SetupWizardWindow : Window
 
     internal AppConfig SavedConfig { get; private set; }
     private string Hotkey => (string?)HotkeyBox.SelectedItem ?? "INS";
+    private TrackerThemeMode SelectedTheme => ThemeBox.SelectedValue is TrackerThemeMode mode ? mode : TrackerThemeMode.System;
+
+    private void PreviewTheme(object sender, SelectionChangedEventArgs e)
+    {
+        if (ThemeBox.SelectedValue is TrackerThemeMode mode)
+            _themes.Apply(mode);
+    }
+
+    private void OpenAlertSettings(object sender, RoutedEventArgs e)
+    {
+        if (_alertSettings?.Invoke(this) is { } config)
+            SavedConfig = config;
+    }
 
     private void FitToWorkArea()
     {
@@ -69,23 +92,23 @@ public partial class SetupWizardWindow : Window
         if (steamId is { } id)
         {
             DetectedSteamIdText.Text = $"已自动识别 · {id}";
-            DetectedSteamIdText.Foreground = (Brush)FindResource("Success");
-            DetectedSteamIdBadge.Background = (Brush)FindResource("SuccessSoft");
-            DetectedSteamIdBadge.BorderBrush = (Brush)FindResource("SuccessBorder");
+            DetectedSteamIdText.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+            DetectedSteamIdBadge.SetResourceReference(Border.BackgroundProperty, "SuccessSoft");
+            DetectedSteamIdBadge.SetResourceReference(Border.BorderBrushProperty, "SuccessBorder");
         }
         else
         {
             DetectedSteamIdText.Text = "暂未识别 Steam 账号";
-            DetectedSteamIdText.Foreground = (Brush)FindResource("Warning");
-            DetectedSteamIdBadge.Background = (Brush)FindResource("WarningSoft");
-            DetectedSteamIdBadge.BorderBrush = (Brush)FindResource("WarningBorder");
+            DetectedSteamIdText.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+            DetectedSteamIdBadge.SetResourceReference(Border.BackgroundProperty, "WarningSoft");
+            DetectedSteamIdBadge.SetResourceReference(Border.BorderBrushProperty, "WarningBorder");
         }
     }
 
     private void SetFeedback(string message, FeedbackTone tone = FeedbackTone.Neutral)
     {
         Feedback.Text = message;
-        Feedback.Foreground = (Brush)FindResource(tone switch
+        Feedback.SetResourceReference(TextBlock.ForegroundProperty, tone switch
         {
             FeedbackTone.Success => "Success",
             FeedbackTone.Warning => "Warning",
@@ -213,7 +236,7 @@ public partial class SetupWizardWindow : Window
             return;
         try
         {
-            var updated = new AppConfig
+            var updated = SavedConfig with
             {
                 TfPath = path,
                 SteamIdOverride = id,
@@ -223,7 +246,9 @@ public partial class SetupWizardWindow : Window
                 ProtectedRconPassword = _password.Length > 0 ? ConfigStore.ProtectPassword(_password) : "",
                 Hotkey = Hotkey,
                 SetupCompleted = true,
-                StartWithWindows = StartWithWindowsBox.IsChecked == true
+                StartWithWindows = StartWithWindowsBox.IsChecked == true,
+                Theme = SelectedTheme,
+                AutoCheckUpdates = AutoCheckUpdatesBox.IsChecked == true
             };
             _autoStart.Save(updated.StartWithWindows, Environment.ProcessPath, () =>
             {

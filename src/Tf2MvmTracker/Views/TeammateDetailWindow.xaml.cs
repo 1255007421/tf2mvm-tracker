@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
@@ -14,25 +14,30 @@ public partial class TeammateDetailWindow : Window
 {
     private readonly TeammateRecord _player;
     private readonly StorageService _storage;
+    private readonly Func<Window, TeammateRecord, bool>? _rate;
 
     internal bool PlayerDeleted { get; private set; }
     internal event Action? PlayerChanged;
 
-    internal TeammateDetailWindow(TeammateRecord player, StorageService storage)
+    internal TeammateDetailWindow(TeammateRecord player, StorageService storage, Func<Window, TeammateRecord, bool>? rate = null)
     {
         InitializeComponent();
         WindowTheme.Apply(this);
         FitToWorkArea();
         _player = player;
         _storage = storage;
+        _rate = rate;
+        EditRatingButton.Visibility = rate is null ? Visibility.Collapsed : Visibility.Visible;
 
         Title = $"队友详情 · {player.Nickname}";
         NicknameText.Text = player.Nickname;
         NicknameText.ToolTip = player.Nickname;
         FriendBadge.Visibility = player.IsFriend ? Visibility.Visible : Visibility.Collapsed;
         SteamIdText.Text = $"SteamID64: {player.SteamId64.ToString(CultureInfo.InvariantCulture)}";
+        ShowRating(player.Rating);
 
         var encounters = storage.ReadEncounters(player.SteamId64);
+        DeletePlayerButton.IsEnabled = encounters.Count > 0 || player.MatchCount > 0;
         MapCountText.Text = $"{Math.Max(player.MatchCount, encounters.Count)} 张地图";
         EncountersGrid.ItemsSource = encounters;
         EmptyHistoryText.Visibility = encounters.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -40,7 +45,28 @@ public partial class TeammateDetailWindow : Window
         var lastSeen = encounters.Count > 0 ? encounters.Max(e => e.LastSeenLocal) : player.LastSeenLocal;
         StatusText.Text = encounters.Count > 0
             ? $"首次遇到 {firstSeen:yyyy-MM-dd HH:mm} · 最近 {lastSeen:yyyy-MM-dd HH:mm}"
-            : $"首次记录 {firstSeen:yyyy-MM-dd HH:mm} · 尚未计入历史地图数";
+            : player.FirstSeen == DateTimeOffset.MinValue ? "暂无该队友的本地对局记录。" :
+                $"首次记录 {firstSeen:yyyy-MM-dd HH:mm} · 尚未计入历史地图数";
+    }
+
+    private void ShowRating(PlayerRatingSummary? rating)
+    {
+        PlayerTierBadge.Tag = rating?.DisplayTier ?? PlayerTier.None;
+        PlayerTierBadge.Content = rating?.DisplayTierLabel;
+        PlayerTierBadge.ToolTip = rating?.TierTooltip;
+        RatingReasonText.Text = rating?.EffectiveReason ?? "";
+        RatingReasonText.ToolTip = rating?.TierTooltip;
+        RatingReasonText.Visibility = string.IsNullOrWhiteSpace(RatingReasonText.Text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void EditRating(object sender, RoutedEventArgs e)
+    {
+        if (_rate?.Invoke(this, _player) == true)
+        {
+            ShowRating(_storage.ReadRatingMap([_player.SteamId64]).GetValueOrDefault(_player.SteamId64));
+            StatusText.Text = "已更新队友评价。";
+            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+        }
     }
 
     private void FitToWorkArea()
@@ -75,7 +101,7 @@ public partial class TeammateDetailWindow : Window
         {
             Clipboard.SetText(_player.ProfileUrl);
             StatusText.Text = "已复制 Steam 主页链接。";
-            StatusText.Foreground = (Brush)FindResource("Success");
+            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Success");
         }
         catch (ExternalException ex)
         {

@@ -7,6 +7,7 @@ public partial class App : Application
 {
     private Mutex? _instance;
     private bool _ownsInstance;
+    private ThemeService? _themes;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -28,7 +29,8 @@ public partial class App : Application
             Directory.CreateDirectory(dataDirectory);
             var config = new ConfigStore(dataDirectory);
             var storage = new StorageService(Path.Combine(dataDirectory, "teammates.db"));
-            var window = new MainWindow(config, storage);
+            _themes = new ThemeService(this);
+            var window = new MainWindow(config, storage, _themes);
             MainWindow = window;
             window.Start(minimized);
         }
@@ -42,6 +44,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _themes?.Dispose();
         if (_ownsInstance)
             _instance?.ReleaseMutex();
         _instance?.Dispose();

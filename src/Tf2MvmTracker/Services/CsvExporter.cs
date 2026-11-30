@@ -26,7 +26,7 @@ public static class CsvExporter
         }
     }
 
-    private static string Escape(string value)
+    internal static string Escape(string value)
     {
         // Spreadsheet programs can interpret player-controlled nicknames as formulas.
         if (value.TrimStart().FirstOrDefault() is '=' or '+' or '-' or '@' ||

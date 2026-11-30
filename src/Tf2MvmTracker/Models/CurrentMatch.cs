@@ -7,6 +7,8 @@ public sealed record CurrentMatch(
     DateTimeOffset StartedAt, long? SessionId, IReadOnlyList<CurrentTeammate> Players, bool WaitingForWave = false)
 {
     public bool IsQualified => SessionId.HasValue;
+    public string ServerKey { get; init; } = "";
+    public string ServerName { get; init; } = "";
 }
 
 public sealed record DailyRoster(

@@ -57,8 +57,9 @@ public sealed class SessionTracker(StorageService storage)
             lock (_gate)
             {
                 return _active is { } match
-                    ? new(match.Map, match.MissionDisplayValue, match.Wave, match.WaveTotal,
+                    ? new CurrentMatch(match.Map, match.MissionDisplayValue, match.Wave, match.WaveTotal,
                         match.IsW666, match.StartedAt, match.Id, match.Roster, match.WaitingForWave)
+                        { ServerKey = match.Server, ServerName = match.Hostname }
                     : null;
             }
         }

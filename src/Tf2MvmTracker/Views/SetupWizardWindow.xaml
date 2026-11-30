@@ -7,8 +7,8 @@
         Style="{StaticResource TrackerWindowStyle}">
     <DockPanel>
         <!-- Sticky Top Header -->
-        <Border DockPanel.Dock="Top" Height="4" Background="{StaticResource HazardStripe}" Opacity="0.9"/>
-        <Border DockPanel.Dock="Top" Background="{StaticResource SteelPlate}" BorderBrush="{StaticResource Border}"
+        <Border DockPanel.Dock="Top" Height="4" Background="{DynamicResource HazardStripe}" Opacity="0.9"/>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource SteelPlate}" BorderBrush="{DynamicResource Border}"
                 BorderThickness="0,0,0,1" Padding="20,12">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -19,22 +19,22 @@
                        VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="配置 TF2 MvM 队友记录器" FontSize="18.5" FontFamily="{StaticResource DisplayFont}"
-                               Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
+                               Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="按顺序完成路径核对、Steam 启动选项与可选热键，即可在 MvM 地图自动或一键记录队友。"
-                               FontSize="12.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                               FontSize="12.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- Sticky Bottom Footer -->
-        <Border DockPanel.Dock="Bottom" Background="{StaticResource HeaderFill}" BorderBrush="{StaticResource Border}"
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource HeaderFill}" BorderBrush="{DynamicResource Border}"
                 BorderThickness="0,1,0,0" Padding="20,11">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="Feedback" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                <TextBlock x:Name="Feedback" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
                            VerticalAlignment="Center" Margin="0,0,14,0" FontSize="12.5"/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="稍后" IsCancel="True" Margin="0,0,8,0"/>
@@ -58,7 +58,7 @@
 
                         <Label Content="TF2 的 tf 文件夹" Target="{Binding ElementName=TfPathBox}"
                                Padding="0,0,0,4" FontWeight="SemiBold" FontSize="12.5"
-                               Foreground="{StaticResource InkSecondary}"/>
+                               Foreground="{DynamicResource InkSecondary}"/>
                         <DockPanel Margin="0,0,0,10">
                             <Button Content="浏览…" DockPanel.Dock="Right" Click="Browse" Margin="8,0,0,0"/>
                             <TextBox x:Name="TfPathBox" AutomationProperties.Name="TF2 的 tf 文件夹"
@@ -73,16 +73,16 @@
                             <Label Target="{Binding ElementName=SteamIdBox}" Padding="0,0,8,0" VerticalAlignment="Center">
                                 <TextBlock Text="本人 SteamID64（可留空自动识别）" TextWrapping="Wrap"
                                            FontWeight="SemiBold" FontSize="12.5"
-                                           Foreground="{StaticResource InkSecondary}"/>
+                                           Foreground="{DynamicResource InkSecondary}"/>
                             </Label>
-                            <Border x:Name="DetectedSteamIdBadge" Grid.Column="1" Background="{StaticResource SurfaceSubtle}"
-                                    BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10"
+                            <Border x:Name="DetectedSteamIdBadge" Grid.Column="1" Background="{DynamicResource SurfaceSubtle}"
+                                    BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10"
                                     Padding="8,2" VerticalAlignment="Center">
-                                <TextBlock x:Name="DetectedSteamIdText" FontSize="11.5" Foreground="{StaticResource Muted}"/>
+                                <TextBlock x:Name="DetectedSteamIdText" FontSize="11.5" Foreground="{DynamicResource Muted}"/>
                             </Border>
                         </Grid>
                         <TextBox x:Name="SteamIdBox" MaxLength="17" FontFamily="{StaticResource MonoFont}"
-                                 Foreground="{StaticResource SteamIdInk}"
+                                 Foreground="{DynamicResource SteamIdInk}"
                                  AutomationProperties.Name="本人 SteamID64"/>
                     </StackPanel>
                 </Border>
@@ -101,22 +101,22 @@
                             <CheckBox x:Name="EnableRconBox" Content="启用本机 RCON 自动记录"
                                       VerticalAlignment="Center" Margin="0,3,14,3"
                                       Checked="OptionsChanged" Unchecked="OptionsChanged"/>
-                            <Border x:Name="EventTriggerBadge" Background="{StaticResource AccentSoft}"
-                                    BorderBrush="{StaticResource AccentSoftBorder}" BorderThickness="1"
+                            <Border x:Name="EventTriggerBadge" Background="{DynamicResource AccentSoft}"
+                                    BorderBrush="{DynamicResource AccentSoftBorder}" BorderThickness="1"
                                     CornerRadius="10" Padding="9,2" VerticalAlignment="Center" Margin="0,2">
                                 <TextBlock Text="事件触发 · 有人进出 / 换图 / 换任务自动查名单（3 秒防抖）"
-                                           FontSize="11.5" Foreground="{StaticResource Accent}"/>
+                                           FontSize="11.5" Foreground="{DynamicResource Accent}"/>
                             </Border>
                         </WrapPanel>
 
                         <TextBlock Text="在 Steam 库右键 Team Fortress 2 → 属性 → 通用 → 启动选项，追加下面这句短参数即可（只需设置一次，重启游戏生效）："
-                                   TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource InkSecondary}"
+                                   TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource InkSecondary}"
                                    Margin="0,0,0,6" LineHeight="19"/>
 
                         <TextBox x:Name="LaunchOptionsBox" IsReadOnly="True" TextWrapping="Wrap"
                                  VerticalContentAlignment="Center" MinHeight="42" Padding="10,7"
                                  FontFamily="{StaticResource MonoFont}" FontSize="12.5"
-                                 Foreground="{StaticResource Accent}" Background="{StaticResource CanvasDeep}"
+                                 Foreground="{DynamicResource Accent}" Background="{DynamicResource CanvasDeep}"
                                  AutomationProperties.Name="生成的 Steam 启动选项"/>
 
                         <WrapPanel Margin="0,9,0,8">
@@ -126,11 +126,11 @@
                                     Margin="0,0,0,4"/>
                         </WrapPanel>
 
-                        <Border Background="{StaticResource WarningSoft}" BorderBrush="{StaticResource WarningBorder}"
+                        <Border Background="{DynamicResource WarningSoft}" BorderBrush="{DynamicResource WarningBorder}"
                                 BorderThickness="3,1,1,1" CornerRadius="6" Padding="11,8">
-                            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource InkSecondary}"
+                            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource InkSecondary}"
                                        LineHeight="18">
-                                <Run Text="托管说明：" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
+                                <Run Text="托管说明：" FontWeight="SemiBold" Foreground="{DynamicResource Warning}"/>
                                 <Run Text="点击「保存配置」会自动把随机端口、随机密码、+ip 0.0.0.0 与热键写入 tf/cfg/mvm_logger.cfg，无需把密码贴到 Steam 启动选项（由 Windows 防火墙与随机密码保护，请勿外泄该文件）。若不想开启 RCON 端口，取消勾选自动记录即可。"/>
                             </TextBlock>
                         </Border>
@@ -150,7 +150,7 @@
                         <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
                             <Label Content="记录热键" Target="{Binding ElementName=HotkeyBox}" Padding="0,0,8,0"
                                    VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12.5"
-                                   Foreground="{StaticResource InkSecondary}"/>
+                                   Foreground="{DynamicResource InkSecondary}"/>
                             <ComboBox x:Name="HotkeyBox" Width="96" Margin="0,2,10,2"
                                       AutomationProperties.Name="记录热键"/>
                             <Button Content="立即写入 mvm__logger.cfg" Click="WriteCfg" Margin="0,2,8,2"/>
@@ -158,11 +158,22 @@
                         </WrapPanel>
 
                         <TextBlock Text="保存配置时会自动生成并更新 tf/cfg/mvm_logger.cfg；只要 Steam 启动选项带 +exec mvm_logger，进游戏即自动加载热键与自动记录，无需手动修改 autoexec.cfg。更换热键后旧绑定会在下次重启 TF2 后清除。"
-                                   TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource Muted}" LineHeight="19"/>
+                                   TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Muted}" LineHeight="19"/>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource CardBorder}">
-                    <CheckBox x:Name="StartWithWindowsBox" Content="开机自动启动（静默最小化到系统托盘）"/>
+                    <StackPanel>
+                        <DockPanel HorizontalAlignment="Left" Margin="0,0,0,8">
+                            <Label Content="界面主题" Target="{Binding ElementName=ThemeBox}" Padding="0,0,8,0"
+                                   Foreground="{DynamicResource InkSecondary}" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="ThemeBox" MinWidth="130" DisplayMemberPath="Name" SelectedValuePath="Mode"
+                                      SelectionChanged="PreviewTheme" AutomationProperties.Name="界面主题"/>
+                        </DockPanel>
+                        <CheckBox x:Name="AutoCheckUpdatesBox" Content="启动时自动检查新版本" Margin="0,0,0,5"/>
+                        <CheckBox x:Name="StartWithWindowsBox" Content="开机自动启动（静默最小化到系统托盘）"/>
+                        <Button x:Name="AlertSettingsButton" Content="预警与云端设置" Click="OpenAlertSettings"
+                                HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                    </StackPanel>
                 </Border>
             </StackPanel>
         </ScrollViewer>

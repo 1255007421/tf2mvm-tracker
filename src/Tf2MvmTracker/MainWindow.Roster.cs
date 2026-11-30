@@ -26,6 +26,10 @@ namespace Tf2MvmTracker
 
         private void InitializeRoster()
         {
+            var menu = (ContextMenu)FindResource("RosterContextMenu");
+            menu.AddHandler(MenuItem.ClickEvent, new RoutedEventHandler(RosterMenuClicked));
+            TierFilterBox.ItemsSource = TierFilters;
+            TierFilterBox.SelectedIndex = 0;
             _view = CollectionViewSource.GetDefaultView(_players);
             _view.Filter = MatchesSearch;
             _view.SortDescriptions.Add(new SortDescription(nameof(TeammateRecord.LastSeenLocal), ListSortDirection.Descending));
@@ -53,7 +57,8 @@ namespace Tf2MvmTracker
             try
             {
                 var saved = _pageState.GetValueOrDefault(page,
-                    ("", false, [new SortDescription(nameof(TeammateRecord.LastSeenLocal), ListSortDirection.Descending)]));
+                    ("", false, [new SortDescription(page == RosterPage.Ratings ? nameof(TeammateRecord.RatingUpdatedLocal) :
+                        nameof(TeammateRecord.LastSeenLocal), ListSortDirection.Descending)]));
                 SearchBox.Text = saved.Search;
                 FriendsOnlyBox.IsChecked = saved.FriendsOnly;
                 using (_view.DeferRefresh())
@@ -72,16 +77,20 @@ namespace Tf2MvmTracker
 
         private void ApplyPage()
         {
+            var ratingsPage = _page == RosterPage.Ratings;
             DatePanel.Visibility = _page == RosterPage.Daily ? Visibility.Visible : Visibility.Collapsed;
+            RatingsPanel.Visibility = ratingsPage ? Visibility.Visible : Visibility.Collapsed;
             ClearButton.Visibility = _page == RosterPage.History ? Visibility.Visible : Visibility.Collapsed;
-            ExportButton.Visibility = _page == RosterPage.Current ? Visibility.Collapsed : Visibility.Visible;
+            ExportButton.Visibility = _page is RosterPage.History or RosterPage.Daily ? Visibility.Visible : Visibility.Collapsed;
             ExportButton.Content = _page == RosterPage.Daily ? "导出当天名录" : "导出名录";
-            MapColumn.Visibility = _page == RosterPage.Current ? Visibility.Collapsed : Visibility.Visible;
+            MapColumn.Visibility = ExportButton.Visibility;
             MapColumn.Header = _page == RosterPage.Daily ? "当天地图 / 任务" : "最近地图";
             MapColumn.Width = new DataGridLength(_page == RosterPage.Daily ? 2 : 1, DataGridLengthUnitType.Star);
             FirstSeenColumn.Visibility = LastSeenColumn.Visibility =
-                _page == RosterPage.Daily ? Visibility.Collapsed : Visibility.Visible;
+                _page is RosterPage.Daily or RosterPage.Ratings ? Visibility.Collapsed : Visibility.Visible;
             DailyTimeColumn.Visibility = _page == RosterPage.Daily ? Visibility.Visible : Visibility.Collapsed;
+            MapCountColumn.Visibility = ratingsPage ? Visibility.Collapsed : Visibility.Visible;
+            RatingSourceColumn.Visibility = RatingReasonColumn.Visibility = RatingTimeColumn.Visibility = RatingsPanel.Visibility;
             FirstSeenColumn.Header = _page == RosterPage.Current ? "本局首次" : "首次遇到";
             LastSeenColumn.Header = _page == RosterPage.Current ? "本局最近" : "最近遇到";
             MapCountColumn.Header = _page switch
@@ -92,9 +101,8 @@ namespace Tf2MvmTracker
             };
             SearchPlaceholder.Text = _page switch
             {
-                RosterPage.Current => "搜索昵称或 SteamID64… (Ctrl+F)",
-                RosterPage.Daily => "搜索昵称、SteamID64、地图或任务… (Ctrl+F)",
-                _ => "搜索昵称、SteamID64 或最近地图… (Ctrl+F)"
+                RosterPage.Current or RosterPage.Ratings => "搜索昵称、SteamID64 或评价… (Ctrl+F)",
+                _ => "搜索昵称、SteamID64、地图或评价… (Ctrl+F)"
             };
             RefreshPage();
         }
@@ -121,6 +129,7 @@ namespace Tf2MvmTracker
                     RosterPage.Current => _match is { } match ? _storage.ReadCurrentPlayers(match, steamFriends) : [],
                     RosterPage.History => _storage.ReadPlayers(steamFriends),
                     RosterPage.Daily => ReadDailyPage(steamFriends),
+                    RosterPage.Ratings => _storage.ReadRatedTeammates(steamFriends),
                     _ => throw new ArgumentOutOfRangeException()
                 };
             }
@@ -151,7 +160,11 @@ namespace Tf2MvmTracker
 
             var minutes = Math.Max(0, (int)(DateTimeOffset.UtcNow - match.StartedAt).TotalMinutes);
             MatchMapText.Text = match.Map;
-            MatchMissionText.Text = MissionNameFormatter.Format(match.Map, match.Mission);
+            var mission = MissionNameFormatter.Parse(match.Map, match.Mission);
+            MatchDifficultyBadge.Tag = mission.Difficulty;
+            MatchDifficultyBadge.Content = mission.DifficultyLabel;
+            MatchMissionText.Text = mission.CleanTitle;
+            MatchMissionText.ToolTip = mission.DisplayName;
             MatchProgressText.Text = match.IsW666 ? $"w666 · 已玩 {minutes} 分钟" :
                 match.WaitingForWave ? "等待波次" :
                 match.Wave is { } wave ? $"当前波次 {wave}/{match.WaveTotal}" : $"已玩 {minutes} 分钟";
@@ -159,7 +172,7 @@ namespace Tf2MvmTracker
                 ? $"满 {SessionTracker.W666Threshold.TotalMinutes:0} 分钟计入地图数"
                 : match.WaveTotal is not null || match.WaitingForWave ? "过半后计入地图数"
                 : $"满 {SessionTracker.UnknownWaveThreshold.TotalMinutes:0} 分钟计入地图数";
-            MatchQualificationText.Foreground = BrushResource(match.IsQualified ? "Success" : "Accent");
+            MatchQualificationText.SetResourceReference(TextBlock.ForegroundProperty, match.IsQualified ? "Success" : "Accent");
         }
 
         private IReadOnlyList<TeammateRecord> ReadDailyPage(IReadOnlySet<long> steamFriends)
@@ -218,10 +231,18 @@ namespace Tf2MvmTracker
                 return false;
             if (FriendsOnlyBox?.IsChecked == true && !player.IsFriend)
                 return false;
+            if (_page == RosterPage.Ratings &&
+                ((LocalRatingOnlyBox.IsChecked == true && player.Rating?.Local is null) ||
+                 (SelectedTierFilter != PlayerTier.None && player.DisplayTier != SelectedTierFilter)))
+                return false;
             var query = SearchBox.Text.Trim();
             return query.Length == 0 || player.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 player.SteamId64.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal) ||
                 player.MapSummary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (player.HasRecentDifficulty && player.RecentDifficultyLabel.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+                (player.Rating is { } rating && (rating.EffectiveReason.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    rating.Cloud?.Reason.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+                    PlayerTierHelper.FullLabel(rating.DisplayTier).Contains(query, StringComparison.OrdinalIgnoreCase))) ||
                 (player.IsFriend && "好友".Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
@@ -275,7 +296,8 @@ namespace Tf2MvmTracker
             var total = _players.Count;
             var hasQuery = SearchBox.Text.Trim().Length > 0;
             var friendsOnly = FriendsOnlyBox.IsChecked == true;
-            var filtering = hasQuery || friendsOnly;
+            var ratingFilter = HasRatingFilters;
+            var filtering = hasQuery || friendsOnly || ratingFilter;
 
             var baseCount = filtering && visible != total ? $"显示 {visible} / {total} 位队友" : $"{visible} 位队友";
             CountText.Text = visibleFriends > 0 && !friendsOnly
@@ -288,13 +310,13 @@ namespace Tf2MvmTracker
             var noCurrentMatch = _page == RosterPage.Current && _match is null;
             EmptyHistoryButton.Visibility = noCurrentMatch && !filtering ? Visibility.Visible : Visibility.Collapsed;
             EmptyActionButton.Visibility = filtering || noCurrentMatch ? Visibility.Visible : Visibility.Collapsed;
-            EmptyActionButton.Content = filtering ? (hasQuery && !friendsOnly ? "清空搜索" : "清空筛选") : "打开配置向导";
+            EmptyActionButton.Content = filtering ? (hasQuery && !friendsOnly && !ratingFilter ? "清空搜索" : "清空筛选") : "打开配置向导";
             if (filtering)
             {
                 EmptyText.Text = friendsOnly && !hasQuery ? "当前列表中没有 Steam 好友" : "没有匹配的队友";
                 EmptySubText.Text = friendsOnly && !hasQuery
                     ? "好友列表自动从本机 Steam 读取；取消勾选「仅看 Steam 好友」可查看全部队友。"
-                    : "试试更换关键词，或清空搜索与好友筛选条件。";
+                    : "试试更换关键词，或清空筛选条件。";
                 return;
             }
 
@@ -303,19 +325,25 @@ namespace Tf2MvmTracker
                 RosterPage.Current when noCurrentMatch => ("当前未进入 MvM 对局", "进入 mvm_ 地图后可查看实时队友。热键模式下，请在游戏内按配置的记录热键。"),
                 RosterPage.Current => ("当前未发现真人队友", "有真人队友加入后，名单会在下一次状态更新时刷新。"),
                 RosterPage.History => ("还没有已达标的对局", "任务通关、打过半数波次或达到计时门槛后，共玩的队友会出现在这里。"),
+                RosterPage.Ratings => ("还没有队友评价", "可从名录选择队友评价，或导入已有的本地评价。"),
                 _ => ($"{_selectedDay:yyyy-MM-dd} 没有对局记录", "可选择其他日期，或跳转至最近有记录的日期。")
             };
         }
 
         private void EmptyActionClick(object sender, RoutedEventArgs e)
         {
-            if (SearchBox.Text.Trim().Length > 0 || FriendsOnlyBox.IsChecked == true)
+            if (SearchBox.Text.Trim().Length > 0 || FriendsOnlyBox.IsChecked == true || HasRatingFilters)
             {
                 _changingPageOrDate = true;
                 try
                 {
                     SearchBox.Clear();
                     FriendsOnlyBox.IsChecked = false;
+                    if (_page == RosterPage.Ratings)
+                    {
+                        TierFilterBox.SelectedIndex = 0;
+                        LocalRatingOnlyBox.IsChecked = false;
+                    }
                 }
                 finally { _changingPageOrDate = false; }
                 _view.Refresh();
@@ -335,5 +363,5 @@ namespace Tf2MvmTracker
 
 namespace Tf2MvmTracker.Views
 {
-    public enum RosterPage { Current, History, Daily }
+    public enum RosterPage { Current, History, Daily, Ratings }
 }
