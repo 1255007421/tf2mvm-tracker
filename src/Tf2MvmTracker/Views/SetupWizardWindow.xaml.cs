@@ -13,6 +13,7 @@ namespace Tf2MvmTracker.Views;
 public partial class SetupWizardWindow : Window
 {
     private readonly ConfigStore _store;
+    private readonly AutoStartService _autoStart = new();
     private int _port;
     private string _password = "";
 
@@ -35,6 +36,7 @@ public partial class SetupWizardWindow : Window
             SetFeedback("原密码不可读取。保存后请更新 Steam 启动选项。", FeedbackTone.Warning);
         }
         EnableRconBox.IsChecked = !current.SetupCompleted || current.EnableRcon;
+        StartWithWindowsBox.IsChecked = current.StartWithWindows;
         RefreshOptions();
     }
 
@@ -211,9 +213,6 @@ public partial class SetupWizardWindow : Window
             return;
         try
         {
-            if (path.Length > 0)
-                LaunchOptionsGenerator.WriteManagedCfg(path, Hotkey, _port, _password, enabled);
-
             var updated = new AppConfig
             {
                 TfPath = path,
@@ -223,13 +222,20 @@ public partial class SetupWizardWindow : Window
                 RconPort = _port,
                 ProtectedRconPassword = _password.Length > 0 ? ConfigStore.ProtectPassword(_password) : "",
                 Hotkey = Hotkey,
-                SetupCompleted = true
+                SetupCompleted = true,
+                StartWithWindows = StartWithWindowsBox.IsChecked == true
             };
-            _store.Save(updated);
+            _autoStart.Save(updated.StartWithWindows, Environment.ProcessPath, () =>
+            {
+                if (path.Length > 0)
+                    LaunchOptionsGenerator.WriteManagedCfg(path, Hotkey, _port, _password, enabled);
+                _store.Save(updated);
+            });
             SavedConfig = updated;
             DialogResult = true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException
+            or InvalidOperationException or System.Security.SecurityException)
         {
             SetFeedback($"无法保存配置。{ex.Message}", FeedbackTone.Error);
         }

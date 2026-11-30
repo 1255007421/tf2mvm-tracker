@@ -38,9 +38,10 @@ public sealed class SessionTrackerTests : IDisposable
         var rcon = new SessionTracker(storage);
         var log = separateTrackers ? new SessionTracker(OpenStorage()) : rcon;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var rconRoster = Assert.IsType<StatusSnapshot>(StatusParser.Parse(StatusParserTests.Roster));
+        var qualifiedRoster = StatusParserTests.Roster.Replace("测试服务器", "测试服务器 Wave 4/6");
+        var rconRoster = Assert.IsType<StatusSnapshot>(StatusParser.Parse(qualifiedRoster));
         var logRoster = Assert.IsType<StatusSnapshot>(
-            StatusParser.Parse(StatusParserTests.Roster.Replace("[U:1:9002]", "STEAM_0:0:4501")));
+            StatusParser.Parse(qualifiedRoster.Replace("[U:1:9002]", "STEAM_0:0:4501")));
         var lastSeen = Start.AddMilliseconds(delayMilliseconds);
 
         var captures = new[] { CaptureAsync(rcon, rconRoster, Start), CaptureAsync(log, logRoster, lastSeen) };
@@ -68,8 +69,8 @@ public sealed class SessionTrackerTests : IDisposable
         var storage = OpenStorage();
         var tracker = new SessionTracker(storage);
         var lastSeen = Start.AddMilliseconds(2);
-        tracker.Record(Snapshot(name: "新昵称"), OwnId, lastSeen);
-        tracker.Record(Snapshot(name: "旧昵称"), OwnId, Start);
+        tracker.Record(Snapshot(name: "新昵称", hostname: "Wave 4/6"), OwnId, lastSeen);
+        tracker.Record(Snapshot(name: "旧昵称", hostname: "Wave 4/6"), OwnId, Start);
 
         var player = Assert.Single(storage.ReadPlayers());
         Assert.Equal(1, player.MatchCount);
@@ -85,13 +86,34 @@ public sealed class SessionTrackerTests : IDisposable
         var storage = OpenStorage();
         var tracker = new SessionTracker(storage);
         tracker.Record(Snapshot(hostname: "[社区服] MvM-[等待中...]"), OwnId, Start);
+        Assert.Equal(Start, tracker.Current?.StartedAt);
         tracker.Record(Snapshot(hostname: "[社区服] MvM-回合[1/6]"), OwnId, Start.AddMinutes(5));
+        Assert.Equal(Start, tracker.Current?.StartedAt);
+        Assert.Empty(storage.ReadPlayers());
         tracker.Record(Snapshot(hostname: "[社区服] MvM-回合[4/6]"), OwnId, Start.AddMinutes(45));
         tracker.Record(Snapshot(hostname: "[社区服] MvM-回合[6/6]"), OwnId, Start.AddMinutes(90));
 
         var player = Assert.Single(storage.ReadPlayers());
         Assert.Equal(1, player.MatchCount);
         Assert.Equal(Start.AddMinutes(90), player.LastSeen);
+    }
+
+    [Fact]
+    public void WaitingHostnameWithoutAddressPreservesMatchAndDoesNotUseUnknownWaveTimer()
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        var snapshot = Snapshot(hostname: "[社区服] MvM-[等待中...]", address: "");
+        tracker.Record(snapshot, OwnId, Start);
+        tracker.Record(snapshot, OwnId, Start.AddMinutes(6));
+        Assert.True(tracker.Current?.WaitingForWave);
+        AssertDatabaseCounts(0, 0);
+        tracker.Record(snapshot with { Hostname = "[社区服] MvM-回合[1/6]" }, OwnId, Start.AddMinutes(8));
+        Assert.Equal(Start, tracker.Current?.StartedAt);
+        AssertDatabaseCounts(0, 0);
+        tracker.Record(snapshot with { Hostname = "[社区服] MvM-回合[4/6]" }, OwnId, Start.AddMinutes(10));
+        AssertDatabaseCounts(1, 1);
+        Assert.Equal(Start, Assert.Single(storage.ReadEncounters(TeammateId)).StartedAt);
     }
 
     [Fact]
@@ -108,21 +130,23 @@ public sealed class SessionTrackerTests : IDisposable
 
         // Different mission on same map detected via wave total (3 -> 5) -> 2.
         tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "[社区服] MvM-回合[1/5]"), OwnId, Start.AddMinutes(10));
+        Assert.Equal(1, Assert.Single(storage.ReadPlayers()).MatchCount);
+        tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "回合[3/5]"), OwnId, Start.AddMinutes(11));
         Assert.Equal(2, Assert.Single(storage.ReadPlayers()).MatchCount);
 
         // Explicit boundary (mission completed/restarted or disconnect & rejoin same map) -> 3.
         tracker.MarkBoundary();
-        tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "[社区服] MvM-回合[1/5]"), OwnId, Start.AddMinutes(12));
+        tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "回合[3/5]"), OwnId, Start.AddMinutes(12));
         Assert.Equal(3, Assert.Single(storage.ReadPlayers()).MatchCount);
 
         // Subsequent mission announcement on same map -> 4.
         Assert.False(tracker.MarkMissionAnnouncement());
         Assert.True(tracker.MarkMissionAnnouncement());
-        tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "[社区服] MvM-回合[1/5]"), OwnId, Start.AddMinutes(15));
+        tracker.Record(Snapshot(map: "mvm_hbr_b5a", hostname: "回合[3/5]"), OwnId, Start.AddMinutes(15));
         Assert.Equal(4, Assert.Single(storage.ReadPlayers()).MatchCount);
 
         // App offline > 20 minutes then returning to same map -> 5.
-        new SessionTracker(OpenStorage()).Record(Snapshot(map: "mvm_hbr_b5a", hostname: "[社区服] MvM-回合[1/5]"),
+        new SessionTracker(OpenStorage()).Record(Snapshot(map: "mvm_hbr_b5a", hostname: "回合[3/5]"),
             OwnId, Start.AddMinutes(40));
         Assert.Equal(5, Assert.Single(storage.ReadPlayers()).MatchCount);
     }
@@ -132,15 +156,17 @@ public sealed class SessionTrackerTests : IDisposable
     {
         var storage = OpenStorage();
         var tracker = new SessionTracker(storage);
-        tracker.Record(Snapshot(), OwnId, Start);
-        tracker.Record(Snapshot(map: "mvm_decoy"), OwnId, Start.AddMinutes(1));
-        tracker.Record(Snapshot(map: "mvm_decoy", address: "192.0.2.21:27015"), OwnId, Start.AddMinutes(2));
-        new SessionTracker(OpenStorage()).Record(Snapshot(map: "mvm_decoy", address: "192.0.2.21:27015"), OwnId, Start.AddMinutes(23));
+        tracker.Record(Snapshot(hostname: "Wave 4/6"), OwnId, Start);
+        tracker.Record(Snapshot(map: "mvm_decoy", hostname: "Wave 4/6"), OwnId, Start.AddMinutes(1));
+        var nextServer = Snapshot(map: "mvm_decoy", address: "192.0.2.21:27015", hostname: "Wave 4/6");
+        tracker.Record(nextServer, OwnId, Start.AddMinutes(2));
         tracker.MarkBoundary();
-        tracker.Record(Snapshot(), OwnId, Start.AddMinutes(24));
+        new SessionTracker(OpenStorage()).Record(nextServer, OwnId, Start.AddMinutes(3));
+        new SessionTracker(OpenStorage()).Record(nextServer, OwnId, Start.AddMinutes(24));
+        tracker.Record(Snapshot(hostname: "Wave 4/6"), OwnId, Start.AddMinutes(25));
 
         var player = Assert.Single(storage.ReadPlayers());
-        Assert.Equal(5, player.MatchCount);
+        Assert.Equal(6, player.MatchCount);
         Assert.Equal("mvm_mannworks", player.LastMap);
     }
 
@@ -149,11 +175,11 @@ public sealed class SessionTrackerTests : IDisposable
     {
         var storage = OpenStorage();
         var tracker = new SessionTracker(storage);
-        Assert.False(tracker.Record(Snapshot(), null, Start));
+        Assert.False(tracker.Record(Snapshot(hostname: "Wave 4/6"), null, Start));
         Assert.Empty(storage.ReadPlayers());
-        tracker.Record(Snapshot(), OwnId, Start);
+        tracker.Record(Snapshot(hostname: "Wave 4/6"), OwnId, Start);
         Assert.False(tracker.Record(Snapshot(map: "cp_process", name: "忽略"), OwnId, Start.AddMinutes(1)));
-        tracker.Record(Snapshot(), OwnId, Start.AddMinutes(2));
+        tracker.Record(Snapshot(hostname: "Wave 4/6"), OwnId, Start.AddMinutes(2));
         Assert.Equal(2, Assert.Single(storage.ReadPlayers()).MatchCount);
     }
 
@@ -170,6 +196,7 @@ public sealed class SessionTrackerTests : IDisposable
 
         tracker.MarkBoundary(startedMission: "mvm_decoy_intermediate");
         tracker.Record(Snapshot(map: "mvm_decoy", hostname: "官方服务器"), OwnId, Start.AddMinutes(20));
+        tracker.Record(Snapshot(map: "mvm_decoy", hostname: "官方服务器"), OwnId, Start.AddMinutes(25));
 
         var encounters = storage.ReadEncounters(TeammateId);
         Assert.Equal(2, encounters.Count);
@@ -185,7 +212,7 @@ public sealed class SessionTrackerTests : IDisposable
         Assert.Empty(storage.ReadEncounters(TeammateId));
 
         tracker.Reset();
-        tracker.Record(Snapshot(), OwnId, Start.AddMinutes(30));
+        tracker.Record(Snapshot(hostname: "Wave 4/6"), OwnId, Start.AddMinutes(30));
         Assert.Single(storage.ReadPlayers());
         storage.ClearAll();
         tracker.Reset();
@@ -193,10 +220,157 @@ public sealed class SessionTrackerTests : IDisposable
         Assert.Empty(storage.ReadAllEncounters());
     }
 
+    [Theory]
+    [InlineData("3/6", "回合[4/6]")]
+    [InlineData("3/7", "波次[4/7]")]
+    [InlineData("2/5", "Wave 3/5")]
+    [InlineData("1/3", "wave (2/3)")]
+    [InlineData("2/4", "Wave (3/4)")]
+    [InlineData("1/2", "Wave 2/2")]
+    public void MultiWaveCountsOnlyAfterHalf(string pending, string qualified)
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        Assert.False(tracker.Record(Snapshot(hostname: $"Wave {pending}"), OwnId, Start));
+        Assert.False(tracker.Record(Snapshot(hostname: $"Wave {pending}"), OwnId, Start.AddHours(1)));
+        var current = Assert.IsType<CurrentMatch>(tracker.Current);
+        Assert.False(current.IsQualified);
+        Assert.Equal(TeammateId, Assert.Single(current.Players).SteamId64);
+        Assert.Empty(storage.ReadPlayers());
+        AssertDatabaseCounts(0, 0);
+
+        Assert.True(tracker.Record(Snapshot(hostname: qualified), OwnId, Start.AddHours(2)));
+        var id = tracker.Current?.SessionId;
+        Assert.NotNull(id);
+        tracker.Record(Snapshot(hostname: qualified, name: "更新"), OwnId, Start.AddHours(3));
+        Assert.Equal(id, tracker.Current?.SessionId);
+        var player = Assert.Single(storage.ReadPlayers());
+        Assert.Equal("更新", player.Nickname);
+        Assert.Equal(1, player.MatchCount);
+        AssertDatabaseCounts(1, 1);
+    }
+
+    [Theory]
+    [InlineData("mission")]
+    [InlineData("disconnect")]
+    [InlineData("wave")]
+    [InlineData("map")]
+    [InlineData("server")]
+    [InlineData("non-mvm")]
+    [InlineData("announcement")]
+    public void UnqualifiedTeammatesAreDiscardedOnBoundary(string boundary)
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        tracker.Record(Snapshot(hostname: "Wave 2/6"), OwnId, Start);
+        var at = Start.AddMinutes(1);
+        switch (boundary)
+        {
+            case "mission": tracker.MarkBoundary(startedMission: "new"); break;
+            case "disconnect": tracker.MarkBoundary(); break;
+            case "wave": tracker.Record(Snapshot(hostname: "Wave 1/5"), OwnId, at); break;
+            case "map": tracker.Record(Snapshot(map: "mvm_decoy", hostname: "Wave 1/6"), OwnId, at); break;
+            case "server": tracker.Record(Snapshot(address: "192.0.2.22:27015", hostname: "Wave 1/6"), OwnId, at); break;
+            case "non-mvm": tracker.Record(Snapshot(map: "cp_process"), OwnId, at); break;
+            case "announcement":
+                Assert.False(tracker.MarkMissionAnnouncement());
+                Assert.True(tracker.MarkMissionAnnouncement());
+                break;
+        }
+        Assert.Empty(storage.ReadPlayers());
+        AssertDatabaseCounts(0, 0);
+        if (tracker.Current is { } current)
+            Assert.Equal(at, current.StartedAt);
+    }
+
+    [Theory]
+    [InlineData("Wave 1/1", "mvm_decoy", null, 20)]
+    [InlineData("community_w666", "mvm_decoy", null, 20)]
+    [InlineData("Wave 666", "mvm_decoy", null, 20)]
+    [InlineData("community", "mvm_custom_666", null, 20)]
+    [InlineData("community", "mvm_ghost_town", null, 20)]
+    [InlineData("community", "mvm_decoy", "mvm_decoy_caliginous", 20)]
+    [InlineData("官方服务器", "mvm_mannworks", null, 5)]
+    [InlineData("sector 1666", "mvm_custom_v666", null, 5)]
+    public void TimedQualificationUsesExactThreshold(string host, string map, string? mission, int minutes)
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        tracker.MarkBoundary(startedMission: mission);
+        var snapshot = Snapshot(map: map, hostname: host);
+        tracker.Record(snapshot, OwnId, Start);
+        tracker.Record(snapshot, OwnId, Start.AddMinutes(minutes - 1));
+        Assert.Equal(minutes == 20, tracker.Current?.IsW666);
+        Assert.Empty(storage.ReadPlayers());
+        AssertDatabaseCounts(0, 0);
+        tracker.Record(snapshot, OwnId, Start.AddMinutes(minutes));
+        Assert.True(tracker.Current?.IsQualified);
+        Assert.Equal(1, Assert.Single(storage.ReadPlayers()).MatchCount);
+    }
+
+    [Theory]
+    [InlineData("Wave 1/6")]
+    [InlineData("Wave 1/1")]
+    [InlineData("官方服务器")]
+    public void CompletingPendingMatchQualifiesAllEncounteredTeammates(string host)
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        var snapshot = Snapshot(hostname: host);
+        tracker.Record(snapshot, OwnId, Start);
+        var nextPlayer = new StatusPlayer(TeammateId + 1, "后加入");
+        tracker.Record(snapshot with { Players = [snapshot.Players[0], nextPlayer] }, OwnId, Start.AddMinutes(1));
+        Assert.Equal(nextPlayer.SteamId64, Assert.Single(tracker.Current!.Players).SteamId64);
+        Assert.True(tracker.MarkBoundary(completedMission: "mvm_mannworks_ironman", observedAt: Start.AddMinutes(2)));
+        Assert.Null(tracker.Current);
+        Assert.Equal(2, storage.ReadPlayers().Count);
+        Assert.All(storage.ReadPlayers(), p => Assert.Equal(1, p.MatchCount));
+        var encounter = Assert.Single(storage.ReadEncounters(TeammateId));
+        Assert.Equal("mvm_mannworks_ironman", encounter.Mission);
+        Assert.Equal("ironman", encounter.MissionDisplay);
+        Assert.Equal(Start.AddMinutes(2), encounter.LastSeenAt);
+        Assert.Equal(Start, storage.ReadPlayers().Single(p => p.SteamId64 == TeammateId).LastSeen);
+        var restarted = new SessionTracker(OpenStorage());
+        Assert.False(restarted.Record(Snapshot(hostname: "Wave 1/6"), OwnId, Start.AddMinutes(3)));
+        Assert.False(restarted.Current?.IsQualified);
+        AssertDatabaseCounts(1, 2);
+    }
+
+    [Fact]
+    public void CompletedWithoutMissionNameQualifiesAndEmptyMatchDoesNot()
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        var snapshot = Snapshot();
+        tracker.Record(snapshot with { Players = [snapshot.Players[0]] }, OwnId, Start);
+        Assert.False(tracker.MarkBoundary(completed: true));
+        AssertDatabaseCounts(0, 0);
+        tracker.Record(snapshot, OwnId, Start.AddMinutes(1));
+        Assert.True(tracker.MarkBoundary(completed: true));
+        AssertDatabaseCounts(1, 1);
+    }
+
+    [Fact]
+    public void QualifiedMatchExtendsSessionAndCountsLateJoinerOnce()
+    {
+        var storage = OpenStorage();
+        var tracker = new SessionTracker(storage);
+        var snapshot = Snapshot(hostname: "Wave 4/6");
+        tracker.Record(snapshot, OwnId, Start);
+        var newRoster = snapshot with { Players = [.. snapshot.Players, new(TeammateId + 1, "后加入")] };
+        tracker.Record(newRoster, OwnId, Start.AddMinutes(1));
+        tracker.Record(newRoster, OwnId, Start.AddMinutes(2));
+        Assert.All(storage.ReadPlayers(), p => Assert.Equal(1, p.MatchCount));
+        Assert.Equal(Start.AddMinutes(2), Assert.Single(storage.ReadEncounters(TeammateId + 1)).LastSeenAt);
+        AssertDatabaseCounts(1, 2);
+    }
+
     private string DatabasePath => Path.Combine(_directory, "test.db");
     private StorageService OpenStorage() => new(DatabasePath);
 
-    private void AssertSingleSessionAndMembership()
+    private void AssertSingleSessionAndMembership() => AssertDatabaseCounts(1, 1);
+
+    private void AssertDatabaseCounts(long sessions, long memberships)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -208,8 +382,8 @@ public sealed class SessionTrackerTests : IDisposable
         command.CommandText = "SELECT (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM session_players);";
         using var reader = command.ExecuteReader();
         Assert.True(reader.Read());
-        Assert.Equal(1L, reader.GetInt64(0));
-        Assert.Equal(1L, reader.GetInt64(1));
+        Assert.Equal(sessions, reader.GetInt64(0));
+        Assert.Equal(memberships, reader.GetInt64(1));
     }
     private static StatusSnapshot Snapshot(string map = "mvm_mannworks", string address = "192.0.2.20:27015",
         string name = "队友", string hostname = "主机") =>

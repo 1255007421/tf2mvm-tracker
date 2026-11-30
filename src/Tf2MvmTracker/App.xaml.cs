@@ -12,9 +12,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
         _instance = new Mutex(initiallyOwned: true, @"Local\Tf2MvmTracker", out _ownsInstance);
+        var minimized = e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
         if (!_ownsInstance)
         {
-            MessageBox.Show("记录器已运行，可从任务栏通知区域打开。", "TF2 MvM 队友记录器");
+            if (!minimized)
+                MessageBox.Show("记录器已运行，可从任务栏通知区域打开。", "TF2 MvM 队友记录器");
             Shutdown();
             return;
         }
@@ -26,8 +28,9 @@ public partial class App : Application
             Directory.CreateDirectory(dataDirectory);
             var config = new ConfigStore(dataDirectory);
             var storage = new StorageService(Path.Combine(dataDirectory, "teammates.db"));
-            MainWindow = new MainWindow(config, storage);
-            MainWindow.Show();
+            var window = new MainWindow(config, storage);
+            MainWindow = window;
+            window.Start(minimized);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {

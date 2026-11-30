@@ -10,4 +10,5 @@ public sealed record AppConfig
     public int RconPort { get; init; }
     public string ProtectedRconPassword { get; init; } = "";
     public bool SetupCompleted { get; init; }
+    public bool StartWithWindows { get; init; } = false;
 }

@@ -1,14 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
+using Microsoft.Data.Sqlite;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
 using Tf2MvmTracker.Views;
@@ -17,14 +14,14 @@ namespace Tf2MvmTracker;
 
 public partial class MainWindow : Window
 {
-    private readonly List<TeammateRecord> _players = new();
-    private readonly ICollectionView _view;
     private readonly ConfigStore _configStore;
     private readonly StorageService _storage;
     private readonly SessionTracker _sessions;
     private readonly TrackerMonitor _monitor;
     private readonly SteamPathDetector _steam = new();
-    private readonly TrayIconHost _tray;
+    private readonly SteamFriendsReader _steamFriends = new();
+    private readonly TrayIconHost? _tray;
+    private SteamEnvironment _detectedSteam = new(null, null, null);
     private AppConfig _config = new();
     private CancellationTokenSource? _monitorStop;
     private Task? _monitorTask;
@@ -38,16 +35,15 @@ public partial class MainWindow : Window
         _configStore = configStore;
         _storage = storage;
         _sessions = new SessionTracker(storage);
-        _monitor = new TrackerMonitor(storage, _sessions, _steam);
+        _monitor = new TrackerMonitor(_sessions, _steam);
+        _detectedSteam = _steam.Detect();
+        InitializeRoster();
 
-        _view = CollectionViewSource.GetDefaultView(_players);
-        _view.Filter = MatchesSearch;
-        _view.SortDescriptions.Add(new SortDescription(nameof(TeammateRecord.LastSeenLocal), ListSortDirection.Descending));
-        PlayersGrid.ItemsSource = _view;
-        UpdatePlayers(storage.ReadPlayers());
-
-        _tray = new TrayIconHost(Title, RestoreWindow, () => _ = QuitAsync());
-        ContentRendered += InitializeSettings;
+        try { _tray = new TrayIconHost(Title, RestoreWindow, () => _ = QuitAsync()); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            SetDetail("暂时无法初始化系统托盘。", isWarning: true);
+        }
     }
 
     private void FitToWorkArea()
@@ -59,17 +55,26 @@ public partial class MainWindow : Window
             Height = Math.Max(MinHeight, workArea.Height - 24);
     }
 
-    private async void InitializeSettings(object? sender, EventArgs e)
+    internal void Start(bool minimized)
     {
-        ContentRendered -= InitializeSettings;
         try { _config = _configStore.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            Show();
             ShowError("无法读取原有设置。可在配置向导重新保存。", ex);
         }
 
+        if (!minimized || !_config.SetupCompleted || _tray?.IsRegistered != true)
+            Show();
+        Dispatcher.BeginInvoke(new Action(() => _ = InitializeSettingsAsync()));
+    }
+
+    private async Task InitializeSettingsAsync()
+    {
         if (!_config.SetupCompleted)
             ShowSetup();
+        _detectedSteam = _steam.Detect();
+        RefreshPage();
         if (!_quitting)
             await RestartMonitorAsync();
     }
@@ -77,7 +82,11 @@ public partial class MainWindow : Window
     private async void OpenSetup(object sender, RoutedEventArgs e)
     {
         if (ShowSetup() && !_quitting)
+        {
+            _detectedSteam = _steam.Detect();
+            RefreshPage();
             await RestartMonitorAsync();
+        }
     }
 
     private bool ShowSetup()
@@ -103,8 +112,7 @@ public partial class MainWindow : Window
             if (_monitorStop != stop || _quitting)
                 return;
             ApplyStatusUpdate(update);
-            if (update.Players is not null)
-                UpdatePlayers(update.Players);
+            ApplyRosterUpdate(update);
         });
         _monitorTask = _monitor.RunAsync(_config, progress, stop.Token);
         _ = ReportMonitorFailureAsync(_monitorTask, stop);
@@ -124,9 +132,10 @@ public partial class MainWindow : Window
             _ => "Warning"
         });
 
-        var hasMap = update.Map.Length > 0;
-        MapText.Text = $"MvM · {(hasMap ? update.Map : "—")}";
-        MapText.ToolTip = hasMap ? update.Map : null;
+        var map = update.Match?.Map;
+        var hasMap = map is not null;
+        MapText.Text = $"MvM · {map ?? "—"}";
+        MapText.ToolTip = map;
         MapPill.Background = BrushResource(hasMap ? "AccentSoft" : "SurfaceSubtle");
         MapPill.BorderBrush = BrushResource(hasMap ? "AccentSoftBorder" : "BorderSubtle");
         MapText.Foreground = BrushResource(hasMap ? "Accent" : "InkSecondary");
@@ -165,92 +174,6 @@ public partial class MainWindow : Window
         finally { stop.Dispose(); }
     }
 
-    private void UpdatePlayers(IReadOnlyList<TeammateRecord> players)
-    {
-        var selectedId = (PlayersGrid.SelectedItem as TeammateRecord)?.SteamId64;
-        _players.Clear();
-        _players.AddRange(players);
-        _view.Refresh();
-        if (selectedId is { } id)
-            PlayersGrid.SelectedItem = _view.Cast<TeammateRecord>().FirstOrDefault(player => player.SteamId64 == id);
-        UpdateCount();
-    }
-
-    private bool MatchesSearch(object row)
-    {
-        if (row is not TeammateRecord player)
-            return false;
-        var query = SearchBox.Text.Trim();
-        return query.Length == 0 || player.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               player.SteamId64.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal) ||
-               player.LastMap.Contains(query, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void SearchChanged(object sender, TextChangedEventArgs e)
-    {
-        var hasText = SearchBox.Text.Length > 0;
-        if (SearchPlaceholder is not null)
-            SearchPlaceholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
-        if (ClearSearchButton is not null)
-            ClearSearchButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
-        if (_view is null)
-            return;
-        _view.Refresh();
-        UpdateCount();
-    }
-
-    private void ClearSearch(object sender, RoutedEventArgs e)
-    {
-        SearchBox.Clear();
-        SearchBox.Focus();
-    }
-
-    private void WindowPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
-        {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocusWithin && SearchBox.Text.Length > 0)
-        {
-            SearchBox.Clear();
-            e.Handled = true;
-        }
-    }
-
-    private void UpdateCount()
-    {
-        var visible = _view.Cast<TeammateRecord>().Count();
-        var total = _players.Count;
-        var filtering = SearchBox.Text.Trim().Length > 0;
-        CountText.Text = filtering && visible != total ? $"显示 {visible} / {total} 位队友" : $"{visible} 位队友";
-        ClearButton.IsEnabled = total > 0;
-
-        EmptyStatePanel.Visibility = _view.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        if (filtering)
-        {
-            EmptyText.Text = "没有匹配的队友";
-            EmptySubText.Text = "试试更换关键词，或清空搜索条件查看全部历史记录。";
-            EmptyActionButton.Content = "清空搜索";
-        }
-        else
-        {
-            EmptyText.Text = "加入 MvM 服务器后，队友会显示在这里";
-            EmptySubText.Text = "进入 mvm_ 地图的官方或社区服后自动捕获；若仅使用热键模式，请在游戏内按配置的热键记录。";
-            EmptyActionButton.Content = "打开配置向导";
-        }
-    }
-
-    private void EmptyActionClick(object sender, RoutedEventArgs e)
-    {
-        if (SearchBox.Text.Trim().Length > 0)
-            ClearSearch(sender, e);
-        else
-            OpenSetup(sender, e);
-    }
-
     private void OpenWeb(object sender, RoutedEventArgs e) => OpenProfile(sender, steam: false);
     private void OpenSteam(object sender, RoutedEventArgs e) => OpenProfile(sender, steam: true);
 
@@ -282,11 +205,10 @@ public partial class MainWindow : Window
         if (sender is not FrameworkElement { DataContext: TeammateRecord player })
             return;
         var detail = new TeammateDetailWindow(player, _storage) { Owner = this };
-        if (detail.ShowDialog() == true && detail.PlayerDeleted)
-        {
-            UpdatePlayers(_storage.ReadPlayers());
+        detail.PlayerChanged += RefreshPage;
+        detail.ShowDialog();
+        if (detail.PlayerDeleted)
             SetDetail($"已删除「{player.Nickname}」的记录。", isSuccess: true);
-        }
     }
 
     private void ClearRecords(object sender, RoutedEventArgs e)
@@ -294,17 +216,17 @@ public partial class MainWindow : Window
         if (_players.Count == 0)
             return;
         var confirm = MessageBox.Show(this,
-            $"确定清空全部 {_players.Count} 位队友及所有地图任务记录吗？此操作无法撤销。",
+            $"确定清空全部 {_players.Count} 位历史队友及所有地图任务记录吗？此操作无法撤销。",
             "清空记录", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (confirm != MessageBoxResult.Yes)
             return;
 
         try
         {
-            _storage.ClearAll();
-            _sessions.Reset();
+            _sessions.ClearAll();
+            _match = null;
             SearchBox.Clear();
-            UpdatePlayers([]);
+            RefreshPage();
             SetDetail("已清空全部队友记录。", isSuccess: true);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
@@ -320,31 +242,35 @@ public partial class MainWindow : Window
             Filter = "HTML 网页报表（推荐·可直接观看）|*.html|美化 Excel 表格|*.xlsx|CSV 表格（UTF-8 BOM）|*.csv",
             FilterIndex = 1,
             DefaultExt = ".html",
-            FileName = "TF2-MvM-队友名录"
+            FileName = _page == RosterPage.Daily
+                ? $"TF2-MvM-队友名录-{_selectedDay:yyyy-MM-dd}"
+                : "TF2-MvM-队友名录"
         };
         if (dialog.ShowDialog(this) != true)
             return;
         try
         {
             var rows = _view.Cast<TeammateRecord>().ToList();
+            DateOnly? day = _page == RosterPage.Daily ? _selectedDay : null;
             var ext = Path.GetExtension(dialog.FileName);
             if (ext.Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                XlsxExporter.Write(dialog.FileName, rows);
+                XlsxExporter.Write(dialog.FileName, rows, day);
                 SetDetail($"已导出美化 Excel 表格（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
             }
             else if (ext.Equals(".csv", StringComparison.OrdinalIgnoreCase))
             {
-                CsvExporter.Write(dialog.FileName, rows);
+                CsvExporter.Write(dialog.FileName, rows, day);
                 SetDetail($"已导出 CSV 表格（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
             }
             else
             {
-                HtmlReportExporter.Write(dialog.FileName, rows, _storage.ReadAllEncounters());
+                var encounters = _page == RosterPage.Daily ? _dailyRoster?.Encounters : _storage.ReadAllEncounters();
+                HtmlReportExporter.Write(dialog.FileName, rows, encounters, day);
                 SetDetail($"已导出 HTML 可视化报表（{Path.GetFileName(dialog.FileName)}）。", isSuccess: true);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
         {
             ShowError("无法写入导出文件。", ex);
         }
@@ -355,7 +281,7 @@ public partial class MainWindow : Window
         if (!_quitting)
         {
             e.Cancel = true;
-            if (_tray.IsRegistered)
+            if (_tray?.IsRegistered == true)
                 Hide();
             else
                 Dispatcher.BeginInvoke(new Action(() => _ = QuitAsync()));
@@ -376,7 +302,7 @@ public partial class MainWindow : Window
         if (_quitting)
             return;
         _quitting = true;
-        _tray.Dispose();
+        _tray?.Dispose();
         await StopMonitorAsync();
         Application.Current.Shutdown();
     }

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
+using Microsoft.Data.Sqlite;
 using Tf2MvmTracker.Models;
 using Tf2MvmTracker.Services;
 
@@ -15,6 +16,7 @@ public partial class TeammateDetailWindow : Window
     private readonly StorageService _storage;
 
     internal bool PlayerDeleted { get; private set; }
+    internal event Action? PlayerChanged;
 
     internal TeammateDetailWindow(TeammateRecord player, StorageService storage)
     {
@@ -27,13 +29,18 @@ public partial class TeammateDetailWindow : Window
         Title = $"队友详情 · {player.Nickname}";
         NicknameText.Text = player.Nickname;
         NicknameText.ToolTip = player.Nickname;
+        FriendBadge.Visibility = player.IsFriend ? Visibility.Visible : Visibility.Collapsed;
         SteamIdText.Text = $"SteamID64: {player.SteamId64.ToString(CultureInfo.InvariantCulture)}";
 
         var encounters = storage.ReadEncounters(player.SteamId64);
         MapCountText.Text = $"{Math.Max(player.MatchCount, encounters.Count)} 张地图";
         EncountersGrid.ItemsSource = encounters;
         EmptyHistoryText.Visibility = encounters.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        StatusText.Text = $"首次遇到 {player.FirstSeenLocal:yyyy-MM-dd HH:mm} · 最近 {player.LastSeenLocal:yyyy-MM-dd HH:mm}";
+        var firstSeen = encounters.Count > 0 ? encounters.Min(e => e.StartedLocal) : player.FirstSeenLocal;
+        var lastSeen = encounters.Count > 0 ? encounters.Max(e => e.LastSeenLocal) : player.LastSeenLocal;
+        StatusText.Text = encounters.Count > 0
+            ? $"首次遇到 {firstSeen:yyyy-MM-dd HH:mm} · 最近 {lastSeen:yyyy-MM-dd HH:mm}"
+            : $"首次记录 {firstSeen:yyyy-MM-dd HH:mm} · 尚未计入历史地图数";
     }
 
     private void FitToWorkArea()
@@ -84,8 +91,16 @@ public partial class TeammateDetailWindow : Window
         if (confirm != MessageBoxResult.Yes)
             return;
 
-        _storage.DeletePlayer(_player.SteamId64);
-        PlayerDeleted = true;
-        DialogResult = true;
+        try
+        {
+            _storage.DeletePlayer(_player.SteamId64);
+            PlayerDeleted = true;
+            PlayerChanged?.Invoke();
+            DialogResult = true;
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            MessageBox.Show(this, $"无法删除队友记录。\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }

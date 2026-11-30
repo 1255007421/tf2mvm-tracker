@@ -138,7 +138,7 @@
                 </Border>
 
                 <!-- Step 3: In-Game Hotkey -->
-                <Border Style="{StaticResource CardBorder}">
+                <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,12">
                             <Border Style="{StaticResource StepBadge}">
@@ -160,6 +160,9 @@
                         <TextBlock Text="保存配置时会自动生成并更新 tf/cfg/mvm_logger.cfg；只要 Steam 启动选项带 +exec mvm_logger，进游戏即自动加载热键与自动记录，无需手动修改 autoexec.cfg。更换热键后旧绑定会在下次重启 TF2 后清除。"
                                    TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource Muted}" LineHeight="19"/>
                     </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardBorder}">
+                    <CheckBox x:Name="StartWithWindowsBox" Content="开机自动启动（静默最小化到系统托盘）"/>
                 </Border>
             </StackPanel>
         </ScrollViewer>

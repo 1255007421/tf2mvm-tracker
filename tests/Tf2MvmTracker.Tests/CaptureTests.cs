@@ -90,12 +90,13 @@ public sealed class CaptureTests
         {
             var path = Path.Combine(directory, "test.csv");
             var now = DateTimeOffset.UtcNow;
-            var record = new TeammateRecord(SteamIdentity.BaseId + 12, " =\"测试\",队友", now, now, 1, "mvm_decoy");
+            var record = new TeammateRecord(SteamIdentity.BaseId + 12, " =\"测试\",队友", now, now, 1, "mvm_decoy", true);
             CsvExporter.Write(path, [record]);
             Assert.True(File.ReadAllBytes(path).AsSpan().StartsWith(Encoding.UTF8.GetPreamble()));
             var content = File.ReadAllText(path);
             Assert.Contains("\"' =\"\"测试\"\",队友\"", content);
-            Assert.Contains(",地图数,最近地图", content);
+            Assert.Contains(",地图数,最近地图,好友", content);
+            Assert.Contains("\"mvm_decoy\",是", content);
             Assert.Contains(now.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), content);
             Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", content);
             Assert.Equal("steam://url/SteamIDPage/76561197960265740", record.SteamUrl);
@@ -114,7 +115,7 @@ public sealed class CaptureTests
         {
             var path = Path.Combine(directory, "report.html");
             var now = DateTimeOffset.Parse("2026-11-28T12:30:05+08:00");
-            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "<script>alert(\"x\")</script>", now, now, 3, "mvm_decoy");
+            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "<script>alert(\"x\")</script>", now, now, 3, "mvm_decoy", true);
             var encounters = new Dictionary<long, IReadOnlyList<TeammateEncounter>>
             {
                 [record.SteamId64] = [new TeammateEncounter(1, "mvm_decoy", "mvm_decoy_norm", "测试服", now, now.AddMinutes(12))]
@@ -126,7 +127,9 @@ public sealed class CaptureTests
             Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", html);
             Assert.Contains("steam://url/SteamIDPage/76561197960265740", html);
             Assert.Contains("mvm_decoy", html);
-            Assert.Contains("mvm_decoy_norm", html);
+            Assert.Contains("class=\"mission-tag\">norm</td>", html);
+            Assert.DoesNotContain("mvm_decoy_norm", html);
+            Assert.Contains("★ 好友", html);
             Assert.Contains("data-more=", html);
 
             var emptyPath = Path.Combine(directory, "empty.html");
@@ -147,7 +150,7 @@ public sealed class CaptureTests
         {
             var path = Path.Combine(directory, "roster.xlsx");
             var now = DateTimeOffset.Parse("2026-11-28T12:30:05+08:00");
-            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "=SUM(A1:A2)\u0001队友", now, now, 4, "mvm_mannworks");
+            var record = new TeammateRecord(SteamIdentity.BaseId + 12, "=SUM(A1:A2)\u0001队友", now, now, 4, "mvm_mannworks", true);
             XlsxExporter.Write(path, [record]);
 
             using var zip = ZipFile.OpenRead(path);
@@ -168,6 +171,9 @@ public sealed class CaptureTests
             Assert.Contains("encoding=\"utf-8\"", sheetXml);
             Assert.Contains("'=SUM(A1:A2)队友", sheetXml);
             Assert.Contains("76561197960265740", sheetXml);
+            Assert.Contains("好友", sheetXml);
+            Assert.Contains("A3:H4", sheetXml);
+            Assert.Equal("是", sheetDoc.Descendants().Single(e => (string?)e.Attribute("r") == "H4").Value);
             Assert.Contains("https://steamcommunity.com/profiles/76561197960265740", relsXml);
             Assert.NotNull(sheetDoc.Root!.Descendants().FirstOrDefault(e => e.Name.LocalName == "hyperlink"));
             Assert.NotNull(relsDoc.Root!.Descendants().FirstOrDefault(e => e.Name.LocalName == "Relationship"));
@@ -238,12 +244,80 @@ public sealed class CaptureTests
             // Player chat must never spoof join/leave/mission events.
             Append("Troll :  PlayerA connected");
             Append("Troll :  Completed. Restarting Mission...");
+            Append("Troll :  MVM Wave Complete");
             Assert.Equal(ConsoleEventKind.None, watcher.PollWithEvents(now.AddSeconds(11)).Events);
+
+            Append("MVM Wave Complete");
+            Assert.Equal(ConsoleEventKind.WaveChanged, watcher.PollWithEvents(now.AddSeconds(12)).Events);
+            Append("Completed. Restarting Mission...");
+            var completion = Assert.Single(watcher.PollWithEvents(now.AddSeconds(13)).Observations);
+            Assert.True(completion.Completed);
+            Assert.Null(completion.CompletedMission);
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void LogPreservesSnapshotCompletionAnnouncementsAndDisconnectOrder()
+    {
+        var directory = Directory.CreateTempSubdirectory("tf2-mvm-ordered-log-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "console.log");
+            File.WriteAllText(path, "");
+            var watcher = new ConsoleLogWatcher(path);
+            var now = DateTimeOffset.UtcNow;
+            watcher.PollWithEvents(now);
+            File.AppendAllText(path, StatusParserTests.Roster.Replace("map     :", "Map:") +
+                "\nCompleted. Restarting Mission...\n[MR] 当前任务平均评分\n[MR] 当前任务平均评分\nDisconnect: left\n");
+            var poll = watcher.PollWithEvents(now.AddSeconds(1));
+            Assert.Collection(poll.Observations,
+                item => Assert.NotNull(item.Snapshot),
+                item => Assert.True(item.Completed),
+                item => Assert.Equal(ConsoleEventKind.MissionAnnouncement, item.Kind),
+                item => Assert.Equal(ConsoleEventKind.MissionAnnouncement, item.Kind),
+                item => Assert.Equal(ConsoleEventKind.Disconnected, item.Kind));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RconHeartbeatSharesEventScheduleAndStopsOutsideMatch()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var schedule = new TrackerMonitor.StatusSchedule();
+        Assert.False(schedule.TryRequest(now.AddHours(1), canRequest: true, inMatch: false));
+        schedule.EnterMatch(now);
+        Assert.False(schedule.TryRequest(now.AddSeconds(44), canRequest: true, inMatch: true));
+        schedule.ScheduleEvent(now.AddSeconds(44));
+        Assert.False(schedule.TryRequest(now.AddSeconds(45), canRequest: false, inMatch: true));
+        Assert.True(schedule.TryRequest(now.AddSeconds(45), canRequest: true, inMatch: true));
+        Assert.False(schedule.TryRequest(now.AddSeconds(47), canRequest: true, inMatch: true));
+        Assert.True(schedule.TryRequest(now.AddSeconds(90), canRequest: true, inMatch: true));
+        schedule.LeaveMatch();
+        Assert.False(schedule.TryRequest(now.AddMinutes(5), canRequest: true, inMatch: false));
+        schedule.ScheduleEvent(now.AddMinutes(5));
+        Assert.True(schedule.TryRequest(now.AddMinutes(5).AddSeconds(3), canRequest: true, inMatch: false));
+        Assert.False(schedule.TryRequest(now.AddMinutes(6), canRequest: true, inMatch: false));
+    }
+
+    [Fact]
+    public void RconContinuousEventsCannotDelayStatusPastDebounceDeadline()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var schedule = new TrackerMonitor.StatusSchedule();
+        schedule.ScheduleEvent(now);
+        schedule.ScheduleEvent(now.AddSeconds(2));
+        schedule.ScheduleEvent(now.AddSeconds(4));
+        Assert.False(schedule.TryRequest(now.AddSeconds(5), canRequest: true, inMatch: false));
+        Assert.True(schedule.TryRequest(now.AddSeconds(6), canRequest: true, inMatch: false));
+        Assert.False(schedule.TryRequest(now.AddSeconds(7), canRequest: true, inMatch: false));
     }
 
     private static async Task<(int Id, int Type, byte[] Body)> ReadFrameAsync(NetworkStream stream, CancellationToken token)

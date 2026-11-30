@@ -19,7 +19,7 @@ public static class XlsxExporter
     private const string ContentTypesNs = "http://schemas.openxmlformats.org/package/2006/content-types";
     private const string HyperlinkRelType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
-    public static void Write(string path, IEnumerable<TeammateRecord> players)
+    public static void Write(string path, IEnumerable<TeammateRecord> players, DateOnly? day = null)
     {
         var list = players.ToList();
         var exportedAt = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -33,7 +33,7 @@ public static class XlsxExporter
         WriteEntry(zip, "xl/workbook.xml", BuildWorkbook());
         WriteEntry(zip, "xl/_rels/workbook.xml.rels", BuildWorkbookRels());
         WriteEntry(zip, "xl/styles.xml", BuildStyles());
-        WriteEntry(zip, "xl/worksheets/sheet1.xml", xw => WriteWorksheet(xw, list, exportedAt, totalMaps));
+        WriteEntry(zip, "xl/worksheets/sheet1.xml", xw => WriteWorksheet(xw, list, exportedAt, totalMaps, day));
         WriteEntry(zip, "xl/worksheets/_rels/sheet1.xml.rels", xw => WriteWorksheetRels(xw, list));
     }
 
@@ -138,7 +138,8 @@ public static class XlsxExporter
 </styleSheet>
 """;
 
-    private static void WriteWorksheet(XmlWriter xw, IReadOnlyList<TeammateRecord> players, string exportedAt, int totalMaps)
+    private static void WriteWorksheet(XmlWriter xw, IReadOnlyList<TeammateRecord> players, string exportedAt,
+        int totalMaps, DateOnly? day)
     {
         xw.WriteStartDocument(standalone: true);
         xw.WriteStartElement("worksheet", MainNs);
@@ -158,7 +159,7 @@ public static class XlsxExporter
         xw.WriteEndElement();
 
         // Generous column widths so values never clip into ###
-        double[] widths = [28, 22, 10, 24, 21, 21, 50];
+        double[] widths = [28, 22, 12, day.HasValue ? 42 : 24, 21, 21, 50, 8];
         xw.WriteStartElement("cols");
         for (var i = 0; i < widths.Length; i++)
         {
@@ -176,20 +177,23 @@ public static class XlsxExporter
 
         // Row 1: Title Banner
         WriteRowStart(xw, 1, 30);
-        WriteStringCell(xw, "A1", "TF2 MvM 队友名录  ·  MANN CO.", style: 1);
-        for (var c = 1; c < 7; c++)
+        var title = day is { } date ? $"TF2 MvM 队友名录  ·  {date:yyyy-MM-dd}" : "TF2 MvM 队友名录  ·  MANN CO.";
+        WriteStringCell(xw, "A1", title, style: 1);
+        for (var c = 1; c < widths.Length; c++)
             WriteEmptyStyledCell(xw, $"{(char)('A' + c)}1", style: 1);
         xw.WriteEndElement();
 
         // Row 2: Summary Bar
         WriteRowStart(xw, 2, 22);
         WriteStringCell(xw, "A2", $"导出时间：{exportedAt}    |    共 {players.Count} 位队友    |    累计 {totalMaps} 地图人次", style: 2);
-        for (var c = 1; c < 7; c++)
+        for (var c = 1; c < widths.Length; c++)
             WriteEmptyStyledCell(xw, $"{(char)('A' + c)}2", style: 2);
         xw.WriteEndElement();
 
         // Row 3: Column Headers
-        string[] headers = ["昵称", "SteamID64", "地图数", "最近地图", "最近遇到", "首次遇到", "Steam 主页"];
+        string[] headers = day.HasValue
+            ? ["昵称", "SteamID64", "当天地图数", "当天地图与任务", "当天最近", "当天起始", "Steam 主页", "好友"]
+            : ["昵称", "SteamID64", "地图数", "最近地图", "最近遇到", "首次遇到", "Steam 主页", "好友"];
         WriteRowStart(xw, 3, 25);
         for (var c = 0; c < headers.Length; c++)
             WriteStringCell(xw, $"{(char)('A' + c)}3", headers[c], style: 3);
@@ -205,10 +209,11 @@ public static class XlsxExporter
             WriteStringCell(xw, $"A{rowNum}", SafeText(player.Nickname), style: 4 + alt);
             WriteStringCell(xw, $"B{rowNum}", player.SteamId64.ToString(CultureInfo.InvariantCulture), style: 6 + alt);
             WriteNumberCell(xw, $"C{rowNum}", player.MatchCount, style: 8 + alt);
-            WriteStringCell(xw, $"D{rowNum}", SafeText(player.LastMap), style: 4 + alt);
+            WriteStringCell(xw, $"D{rowNum}", SafeText(player.MapSummary), style: 4 + alt);
             WriteStringCell(xw, $"E{rowNum}", player.LastSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), style: 6 + alt);
             WriteStringCell(xw, $"F{rowNum}", player.FirstSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), style: 6 + alt);
             WriteStringCell(xw, $"G{rowNum}", player.ProfileUrl, style: 10 + alt);
+            WriteStringCell(xw, $"H{rowNum}", player.IsFriend ? "是" : "否", style: 4 + alt);
             xw.WriteEndElement();
         }
 
@@ -217,17 +222,17 @@ public static class XlsxExporter
         // AutoFilter on header + data rows
         var lastRow = Math.Max(3, players.Count + 3);
         xw.WriteStartElement("autoFilter");
-        xw.WriteAttributeString("ref", $"A3:G{lastRow}");
+        xw.WriteAttributeString("ref", $"A3:H{lastRow}");
         xw.WriteEndElement();
 
         // Merge banner & summary rows
         xw.WriteStartElement("mergeCells");
         xw.WriteAttributeString("count", "2");
         xw.WriteStartElement("mergeCell");
-        xw.WriteAttributeString("ref", "A1:G1");
+        xw.WriteAttributeString("ref", "A1:H1");
         xw.WriteEndElement();
         xw.WriteStartElement("mergeCell");
-        xw.WriteAttributeString("ref", "A2:G2");
+        xw.WriteAttributeString("ref", "A2:H2");
         xw.WriteEndElement();
         xw.WriteEndElement();
 

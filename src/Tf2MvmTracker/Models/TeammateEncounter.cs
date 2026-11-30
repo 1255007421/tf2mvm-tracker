@@ -1,4 +1,5 @@
 using System.Globalization;
+using Tf2MvmTracker.Services;
 
 namespace Tf2MvmTracker.Models;
 
@@ -12,7 +13,7 @@ public sealed record TeammateEncounter(
 {
     public DateTime StartedLocal => StartedAt.LocalDateTime;
     public DateTime LastSeenLocal => LastSeenAt.LocalDateTime;
-    public string MissionDisplay => string.IsNullOrWhiteSpace(Mission) ? "未公开" : Mission;
+    public string MissionDisplay => MissionNameFormatter.Format(Map, Mission);
     public string ServerDisplay => string.IsNullOrWhiteSpace(ServerName) ? "—" : ServerName;
 
     public string TimeRange

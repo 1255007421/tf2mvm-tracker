@@ -1,16 +1,55 @@
 <Window x:Class="Tf2MvmTracker.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:Tf2MvmTracker.Views"
         Title="TF2 MvM 队友记录器" Icon="pack://application:,,,/Tf2MvmTracker;component/Assets/app.ico"
         Width="1120" Height="640" MinWidth="740" MinHeight="460"
         WindowStartupLocation="CenterScreen" Style="{StaticResource TrackerWindowStyle}"
         PreviewKeyDown="WindowPreviewKeyDown">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Views/DarkDatePicker.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="RosterTab" TargetType="ListBoxItem">
+                <Setter Property="Foreground" Value="{StaticResource InkSecondary}"/>
+                <Setter Property="Padding" Value="15,6"/>
+                <Setter Property="Margin" Value="0,0,4,0"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="TabBorder" Background="{StaticResource Surface}" CornerRadius="6"
+                                    BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="TabBorder" Property="Background" Value="{StaticResource SurfaceHover}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="TabBorder" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource AccentSoftBorder}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
     <DockPanel>
         <!-- Mann Co. hazard band -->
         <Border DockPanel.Dock="Top" Height="4" Background="{StaticResource HazardStripe}" Opacity="0.9"/>
 
         <Grid Margin="20,14,20,16">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -36,6 +75,12 @@
                             <TextBlock Text="MANN CO." FontFamily="{StaticResource DisplayFont}" FontSize="10.5"
                                        Foreground="{StaticResource Accent}"/>
                         </Border>
+                        <Border Background="{StaticResource SurfaceRaised}" BorderBrush="{StaticResource BorderSubtle}"
+                                BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="5,2,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="v1.5.0" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                       Foreground="{StaticResource InkSecondary}"/>
+                        </Border>
                     </StackPanel>
                     <TextBlock Text="仅在 mvm_ 地图记录队友与 Steam 主页 · 有人进出 / 换图 / 换任务自动记录 · 关闭窗口最小化至托盘"
                                FontSize="12.5" Foreground="{StaticResource Muted}" Margin="0,3,0,0"
@@ -52,12 +97,56 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Search & Filter Toolbar -->
-            <Border Grid.Row="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}"
+            <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                <ListBox x:Name="PageTabs" SelectedIndex="0" SelectionChanged="PageChanged"
+                         AutomationProperties.Name="名录视图" ItemContainerStyle="{StaticResource RosterTab}"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBoxItem Tag="{x:Static views:RosterPage.Current}">当前对局</ListBoxItem>
+                    <ListBoxItem Tag="{x:Static views:RosterPage.History}">历史名录</ListBoxItem>
+                    <ListBoxItem Tag="{x:Static views:RosterPage.Daily}">按日查询</ListBoxItem>
+                </ListBox>
+                <Border x:Name="MatchPanel" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,7" CornerRadius="8"
+                        Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1">
+                    <WrapPanel>
+                        <TextBlock x:Name="MatchMapText" FontFamily="{StaticResource MonoFont}" Foreground="{StaticResource Blu}"
+                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="MatchMissionText" Foreground="{StaticResource Ink}"
+                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="MatchProgressText" Foreground="{StaticResource InkSecondary}"
+                                   Margin="0,0,10,0" VerticalAlignment="Center"/>
+                        <Border Style="{StaticResource StatusPill}">
+                            <TextBlock x:Name="MatchQualificationText" VerticalAlignment="Center"/>
+                        </Border>
+                    </WrapPanel>
+                </Border>
+                <Border x:Name="DatePanel" Visibility="Collapsed" Margin="0,8,0,0" Padding="8,6" CornerRadius="8"
+                        Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1">
+                    <WrapPanel>
+                        <Button x:Name="PreviousDayButton" Content="前一天" Click="PreviousDay" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="DayPicker" Style="{StaticResource FoundryDatePicker}" Width="146"
+                                    SelectedDateChanged="DayChanged" DateValidationError="DateValidationError"
+                                    Language="zh-CN" AutomationProperties.Name="查询日期" Margin="0,0,5,0"/>
+                        <Button x:Name="NextDayButton" Content="后一天" Click="NextDay" Margin="0,0,10,0"/>
+                        <Button Content="今天" Click="GoToday" Margin="0,0,5,0"/>
+                        <Button Content="昨天" Click="GoYesterday" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="RecentDatesLabel" Text="最近有记录的日期" Foreground="{StaticResource Muted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="RecentDatesBox" Width="126" SelectionChanged="RecentDateChanged"
+                                  ItemStringFormat="{}{0:yyyy-MM-dd}" AutomationProperties.Name="最近有记录的日期"/>
+                    </WrapPanel>
+                </Border>
+            </StackPanel>
+
+            <Border Grid.Row="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}"
                     BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="100*" MaxWidth="460"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="1*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
@@ -81,8 +170,14 @@
                                 ToolTip="清空搜索 (Esc)" AutomationProperties.Name="清空搜索"/>
                     </Grid>
 
+                    <CheckBox Grid.Column="1" x:Name="FriendsOnlyBox" Content="仅看 Steam 好友"
+                              VerticalAlignment="Center" Margin="14,0,0,0" FontSize="12.5"
+                              Foreground="{StaticResource InkSecondary}"
+                              Checked="FriendFilterChanged" Unchecked="FriendFilterChanged"
+                              ToolTip="自动从本机 Steam 读取当前账号好友列表并筛选"/>
+
                     <!-- Roster counter (wave-counter style) -->
-                    <Border Grid.Column="2" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource AccentSoftBorder}"
+                    <Border Grid.Column="3" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource AccentSoftBorder}"
                             BorderThickness="1" CornerRadius="13" Padding="11,4" VerticalAlignment="Center" Margin="12,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Width="6" Height="6" Fill="{StaticResource Accent}" Margin="0,0,7,0" VerticalAlignment="Center"/>
@@ -94,7 +189,7 @@
             </Border>
 
             <!-- Roster Table Card -->
-            <Border Grid.Row="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}"
+            <Border Grid.Row="3" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderSubtle}"
                     BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                 <Grid>
                     <DataGrid x:Name="PlayersGrid" AutoGenerateColumns="False" IsReadOnly="True"
@@ -109,12 +204,30 @@
                               CellStyle="{StaticResource TrackerCellStyle}"
                               RowStyle="{StaticResource TrackerRowStyle}">
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="昵称" SortMemberPath="Nickname" Width="1.5*" MinWidth="136">
+                            <DataGridTemplateColumn Header="昵称" SortMemberPath="Nickname" Width="1.6*" MinWidth="160">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Nickname}" FontWeight="SemiBold" FontSize="14"
-                                                   ToolTip="{Binding Nickname}"
-                                                   Style="{StaticResource CellEllipsisText}"/>
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Left" Background="{StaticResource SuccessSoft}"
+                                                    BorderBrush="{StaticResource SuccessBorder}" BorderThickness="1"
+                                                    CornerRadius="4" Padding="5,1" Margin="0,0,7,0"
+                                                    VerticalAlignment="Center" ToolTip="Steam 好友">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsFriend}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="★ 好友" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Success}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Nickname}" FontWeight="SemiBold" FontSize="14"
+                                                       ToolTip="{Binding Nickname}" Style="{StaticResource CellEllipsisText}"/>
+                                        </DockPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -128,7 +241,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="最近遇到" SortMemberPath="LastSeenLocal" SortDirection="Descending"
+                            <DataGridTemplateColumn x:Name="LastSeenColumn" Header="最近遇到" SortMemberPath="LastSeenLocal" SortDirection="Descending"
                                                     Width="142" MinWidth="138">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
@@ -139,7 +252,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="首次遇到" SortMemberPath="FirstSeenLocal" Width="142" MinWidth="138">
+                            <DataGridTemplateColumn x:Name="FirstSeenColumn" Header="首次遇到" SortMemberPath="FirstSeenLocal" Width="142" MinWidth="138">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding FirstSeenLocal, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
@@ -149,7 +262,16 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="地图数" SortMemberPath="MatchCount" Width="70" MinWidth="68">
+                            <DataGridTemplateColumn x:Name="DailyTimeColumn" Header="当天时间段" Width="126"
+                                                    SortMemberPath="LastSeenLocal" Visibility="Collapsed">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding DailyTimeRange}" Style="{StaticResource CellMonoText}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn x:Name="MapCountColumn" Header="地图数" SortMemberPath="MatchCount" Width="98" MinWidth="92">
                                 <DataGridTemplateColumn.HeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource TrackerColumnHeaderStyle}">
                                         <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -170,10 +292,10 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="最近地图" SortMemberPath="LastMap" Width="1.0*" MinWidth="118">
+                            <DataGridTemplateColumn x:Name="MapColumn" Header="最近地图" SortMemberPath="MapSummary" Width="1.0*" MinWidth="118">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding LastMap}" ToolTip="{Binding LastMap}"
+                                        <TextBlock Text="{Binding MapSummary}" ToolTip="{Binding MapSummary}"
                                                    Style="{StaticResource CellEllipsisText}"
                                                    Foreground="{StaticResource InkSecondary}"/>
                                     </DataTemplate>
@@ -218,14 +340,16 @@
                         <TextBlock x:Name="EmptySubText" Text="进入 mvm_ 地图的官方或社区服后自动捕获；若仅使用热键模式，请在游戏内按配置的热键记录。"
                                    FontSize="12.5" Foreground="{StaticResource Muted}" TextAlignment="Center"
                                    TextWrapping="Wrap" Margin="0,6,0,16" LineHeight="19"/>
-                        <Button x:Name="EmptyActionButton" Content="打开配置向导" Click="EmptyActionClick"
-                                HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button x:Name="EmptyActionButton" Content="打开配置向导" Click="EmptyActionClick"/>
+                            <Button x:Name="EmptyHistoryButton" Content="查看历史名录" Click="GoToHistory" Margin="7,0,0,0"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>
 
             <!-- Bottom Live Status Bar -->
-            <Border Grid.Row="3" Background="{StaticResource HeaderFill}" BorderBrush="{StaticResource BorderSubtle}"
+            <Border Grid.Row="4" Background="{StaticResource HeaderFill}" BorderBrush="{StaticResource BorderSubtle}"
                     BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,12,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>

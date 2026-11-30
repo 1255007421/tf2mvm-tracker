@@ -13,13 +13,20 @@ public enum ConsoleEventKind
     MissionChanged = 4,
     MissionAnnouncement = 8,
     Disconnected = 16,
+    WaveChanged = 32,
 }
+
+internal sealed record ConsoleObservation(ConsoleEventKind Kind = ConsoleEventKind.None,
+    StatusSnapshot? Snapshot = null, string? CompletedMission = null, string? StartedMission = null, bool Completed = false);
 
 public sealed record ConsolePollResult(
     IReadOnlyList<StatusSnapshot> Snapshots,
     ConsoleEventKind Events,
     string? CompletedMission = null,
-    string? StartedMission = null);
+    string? StartedMission = null)
+{
+    internal IReadOnlyList<ConsoleObservation> Observations { get; init; } = [];
+}
 
 public sealed class ConsoleLogWatcher(string logPath)
 {
@@ -38,7 +45,7 @@ public sealed class ConsoleLogWatcher(string logPath)
         @"^(?:Disconnect(?:ed)?(?:\s*:|\.$)|Shutdown function\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex CompletedMissionLine = new(
-        @"^(?:>\s*)?(?<mission>[\w.-]+)\s+Completed\.\s*Restarting Mission\b",
+        @"^(?:>\s*)?(?:(?<mission>[\w./\\-]+)\s+)?Completed\.\s*Restarting Mission\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex StartedMissionLine = new(
         @"(?:\b(?:Changing mission to|Mission changed to|Loading mission|tf_mvm_popfile)\s+""?(?<mission>[\w./-]+?)""?(?:\.pop)?(?:\s|$|\.))",
@@ -54,6 +61,9 @@ public sealed class ConsoleLogWatcher(string logPath)
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex VanillaConnected = new(
         @"^.+ connected$", RegexOptions.CultureInvariant);
+    private static readonly Regex WaveChangedLine = new(
+        @"^(?:MVM Wave (?:Complete|Failed|Started)\b|(?:Wave|波次|回合)\s*[\[(]?\s*\d+\s*/\s*\d+\s*[\])]?\s*(?:started|complete|开始|完成)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly StatusParser _parser = new();
     private readonly MemoryStream _line = new();
@@ -67,15 +77,12 @@ public sealed class ConsoleLogWatcher(string logPath)
 
     public ConsolePollResult PollWithEvents(DateTimeOffset now)
     {
-        var snapshots = new List<StatusSnapshot>();
-        var events = ConsoleEventKind.None;
-        string? completedMission = null;
-        string? startedMission = null;
+        var observations = new List<ConsoleObservation>();
         if (!File.Exists(logPath))
         {
             ClearPosition();
             _initialized = true;
-            return new ConsolePollResult(snapshots, events);
+            return new ConsolePollResult([], ConsoleEventKind.None);
         }
 
         using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -85,7 +92,7 @@ public sealed class ConsoleLogWatcher(string logPath)
             SaveBookmark(stream);
             _skipLine = _bookmark.Length > 0 && _bookmark[^1] != (byte)'\n';
             _initialized = true;
-            return new ConsolePollResult(snapshots, events);
+            return new ConsolePollResult([], ConsoleEventKind.None);
         }
 
         if (!HasBookmark(stream))
@@ -102,7 +109,7 @@ public sealed class ConsoleLogWatcher(string logPath)
             remaining -= count;
             _lastInput = now;
             for (var i = 0; i < count; i++)
-                PushByte(buffer[i], snapshots, ref events, ref completedMission, ref startedMission);
+                PushByte(buffer[i], observations);
         }
 
         if (_offset != stream.Position)
@@ -114,11 +121,16 @@ public sealed class ConsoleLogWatcher(string logPath)
         if (_lastInput is { } last && now - last >= FlushDelay)
         {
             if (_parser.Finish() is { } snapshot)
-                snapshots.Add(snapshot);
+                observations.Add(new(Snapshot: snapshot));
             _lastInput = null;
         }
 
-        return new ConsolePollResult(snapshots, events, completedMission, startedMission);
+        return new ConsolePollResult(
+            observations.Where(item => item.Snapshot is not null).Select(item => item.Snapshot!).ToList(),
+            observations.Aggregate(ConsoleEventKind.None, (events, item) => events | item.Kind),
+            observations.LastOrDefault(item => item.CompletedMission is not null)?.CompletedMission,
+            observations.LastOrDefault(item => item.StartedMission is not null)?.StartedMission)
+        { Observations = observations };
     }
 
     internal static ConsoleEventKind ClassifyLine(string rawLine, out string? completedMission, out string? startedMission)
@@ -168,6 +180,9 @@ public sealed class ConsoleLogWatcher(string logPath)
         if (MissionAnnouncementLine.IsMatch(line))
             return ConsoleEventKind.MissionAnnouncement;
 
+        if (WaveChangedLine.IsMatch(line))
+            return ConsoleEventKind.WaveChanged;
+
         if (RosterJoinLeave.IsMatch(line))
             return ConsoleEventKind.RosterChanged;
 
@@ -190,21 +205,21 @@ public sealed class ConsoleLogWatcher(string logPath)
         return trimmed.Length > 0 ? trimmed : null;
     }
 
-    private void PushByte(byte value, List<StatusSnapshot> snapshots, ref ConsoleEventKind events,
-        ref string? completedMission, ref string? startedMission)
+    private void PushByte(byte value, List<ConsoleObservation> observations)
     {
         if (value == (byte)'\n')
         {
             if (!_skipLine)
             {
                 var text = Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length);
-                events |= ClassifyLine(text, out var completed, out var started);
-                if (completed is not null)
-                    completedMission = completed;
-                if (started is not null)
-                    startedMission = started;
+                var statusHeader = _parser.ReadingStatusHeader;
                 if (_parser.PushLine(text) is { } snapshot)
-                    snapshots.Add(snapshot);
+                    observations.Add(new(Snapshot: snapshot));
+                var kind = ClassifyLine(text, out var completed, out var started);
+                var line = StatusParser.StripTimestamp(text);
+                if (kind != ConsoleEventKind.None && !(statusHeader && MapLine.IsMatch(line)))
+                    observations.Add(new(kind, CompletedMission: completed, StartedMission: started,
+                        Completed: kind == ConsoleEventKind.MissionChanged && CompletedMissionLine.IsMatch(line)));
             }
 
             _line.SetLength(0);

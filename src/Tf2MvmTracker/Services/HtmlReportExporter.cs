@@ -10,24 +10,30 @@ public static class HtmlReportExporter
     public static void Write(
         string path,
         IEnumerable<TeammateRecord> players,
-        IReadOnlyDictionary<long, IReadOnlyList<TeammateEncounter>>? encounters = null)
+        IReadOnlyDictionary<long, IReadOnlyList<TeammateEncounter>>? encounters = null,
+        DateOnly? day = null)
     {
         var list = players.ToList();
         var exportedAt = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         var totalMaps = list.Sum(player => player.MatchCount);
-        var distinctMaps = list.Select(player => player.LastMap)
+        var maps = day.HasValue && encounters is not null
+            ? list.SelectMany(player => encounters.TryGetValue(player.SteamId64, out var history)
+                ? history.Select(item => item.Map) : [player.LastMap])
+            : list.Select(player => player.LastMap);
+        var distinctMaps = maps
             .Where(map => !string.IsNullOrWhiteSpace(map))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count();
 
         var sb = new StringBuilder(16_384);
-        sb.Append("""
+        var title = day is { } date ? $"TF2 MvM 队友名录 · {date:yyyy-MM-dd}" : "TF2 MvM 队友名录";
+        sb.Append($$"""
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TF2 MvM 队友名录</title>
+<title>{{title}}</title>
 <style>
   :root {
     --canvas: #17140f;
@@ -46,6 +52,9 @@ public static class HtmlReportExporter
     --blu: #8fb4d9;
     --blu-soft: #1f2a35;
     --blu-border: #3f5872;
+    --friend: #7bd389;
+    --friend-soft: #1e3122;
+    --friend-border: #3d6b47;
     --steam-id: #b9cde0;
     --btn-bg: #2a251f;
     --input-bg: #12100c;
@@ -67,6 +76,9 @@ public static class HtmlReportExporter
     --blu: #1e5a96;
     --blu-soft: #eaf2fb;
     --blu-border: #b3cde8;
+    --friend: #1d6f35;
+    --friend-soft: #e9f7ed;
+    --friend-border: #9bd3aa;
     --steam-id: #274f78;
     --btn-bg: #f6f3ed;
     --input-bg: #ffffff;
@@ -296,6 +308,18 @@ public static class HtmlReportExporter
     font-size: 13px;
     text-align: center;
   }
+  .friend-pill {
+    display: inline-block;
+    padding: 1px 6px;
+    margin-right: 6px;
+    border-radius: 4px;
+    background: var(--friend-soft);
+    border: 1px solid var(--friend-border);
+    color: var(--friend);
+    font-weight: 600;
+    font-size: 11px;
+    vertical-align: middle;
+  }
   .map-name {
     color: var(--ink-2);
     max-width: 180px;
@@ -397,7 +421,7 @@ public static class HtmlReportExporter
       </svg>
       <div>
         <div class="title-row">
-          <h1>TF2 MvM 队友名录</h1>
+          <h1>{{title}}</h1>
           <span class="badge">MANN CO.</span>
         </div>
         <p class="sub">离线可视化报表 · 支持实时搜索、点击表头排序与一键打开 Steam 主页</p>
@@ -440,7 +464,7 @@ public static class HtmlReportExporter
     <div class="count-pill" id="countPill">
 """);
         sb.Append(list.Count.ToString(CultureInfo.InvariantCulture));
-        sb.Append("""
+        sb.Append($$"""
  位队友</div>
   </div>
 
@@ -451,10 +475,10 @@ public static class HtmlReportExporter
           <tr>
             <th class="sortable" data-col="0" data-type="text">昵称</th>
             <th class="sortable" data-col="1" data-type="text">SteamID64</th>
-            <th class="sortable num-col" data-col="2" data-type="num">地图数</th>
-            <th class="sortable" data-col="3" data-type="text">最近地图</th>
-            <th class="sortable sort-desc" data-col="4" data-type="text">最近遇到</th>
-            <th class="sortable" data-col="5" data-type="text">首次遇到</th>
+            <th class="sortable num-col" data-col="2" data-type="num">{{(day.HasValue ? "当天地图数" : "地图数")}}</th>
+            <th class="sortable" data-col="3" data-type="text">{{(day.HasValue ? "当天地图与任务" : "最近地图")}}</th>
+            <th class="sortable sort-desc" data-col="4" data-type="text">{{(day.HasValue ? "当天最近" : "最近遇到")}}</th>
+            <th class="sortable" data-col="5" data-type="text">{{(day.HasValue ? "当天起始" : "首次遇到")}}</th>
             <th>Steam 主页 · 更多</th>
           </tr>
         </thead>
@@ -465,7 +489,8 @@ public static class HtmlReportExporter
         {
             var nick = WebUtility.HtmlEncode(player.Nickname);
             var sid = player.SteamId64.ToString(CultureInfo.InvariantCulture);
-            var map = WebUtility.HtmlEncode(player.LastMap);
+            var map = WebUtility.HtmlEncode(player.MapSummary);
+            var friend = player.IsFriend ? "<span class=\"friend-pill\" title=\"Steam 好友\">★ 好友</span>" : "";
             var lastSeen = player.LastSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             var firstSeen = player.FirstSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             var count = player.MatchCount.ToString(CultureInfo.InvariantCulture);
@@ -475,7 +500,7 @@ public static class HtmlReportExporter
             var moreBtn = hasHistory ? $"<button class=\"act\" type=\"button\" data-more=\"{sid}\">更多</button>" : "";
 
             sb.Append($"          <tr class=\"player-row\" data-sid=\"{sid}\">");
-            sb.Append($"<td class=\"name\" title=\"{nick}\">{nick}</td>");
+            sb.Append($"<td class=\"name\" title=\"{nick}\">{friend}{nick}</td>");
             sb.Append($"<td class=\"mono sid\">{sid}</td>");
             sb.Append($"<td class=\"num-col\" data-val=\"{count}\"><span class=\"map-pill\">{count}</span></td>");
             sb.Append($"<td class=\"map-name\" title=\"{map}\">{map}</td>");

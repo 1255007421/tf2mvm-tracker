@@ -30,6 +30,8 @@ public sealed class StatusParser
     private bool _rosterStarted;
     private readonly Dictionary<long, StatusPlayer> _players = new();
 
+    internal bool ReadingStatusHeader => _hostname is not null && !_rosterStarted;
+
     internal static string StripTimestamp(string rawLine) => Timestamp.Replace(rawLine, "", 1).Trim();
 
     public static StatusSnapshot? Parse(string text)

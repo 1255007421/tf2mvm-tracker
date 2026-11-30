@@ -16,16 +16,20 @@ public sealed class StorageService
             Pooling = false
         }.ToString();
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS players (
                 steamid64 INTEGER PRIMARY KEY, nickname TEXT NOT NULL, first_seen INTEGER NOT NULL,
-                last_seen INTEGER NOT NULL, match_count INTEGER NOT NULL, last_map TEXT NOT NULL
+                last_seen INTEGER NOT NULL, match_count INTEGER NOT NULL, last_map TEXT NOT NULL,
+                is_friend INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS sessions (
                 id INTEGER PRIMARY KEY, server_key TEXT NOT NULL, map TEXT NOT NULL,
                 started_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
-                mission TEXT NOT NULL DEFAULT '', hostname TEXT NOT NULL DEFAULT ''
+                mission TEXT NOT NULL DEFAULT '', hostname TEXT NOT NULL DEFAULT '',
+                is_closed INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS session_players (
                 session_id INTEGER NOT NULL REFERENCES sessions(id),
@@ -34,7 +38,10 @@ public sealed class StorageService
             );
             """;
         command.ExecuteNonQuery();
-        EnsureSessionColumns(connection);
+        EnsureColumns(transaction, "sessions", ("mission", "TEXT NOT NULL DEFAULT ''"),
+            ("hostname", "TEXT NOT NULL DEFAULT ''"), ("is_closed", "INTEGER NOT NULL DEFAULT 0"));
+        EnsureColumns(transaction, "players", ("is_friend", "INTEGER NOT NULL DEFAULT 0"));
+        transaction.Commit();
     }
 
     internal SqliteConnection Open()
@@ -44,25 +51,127 @@ public sealed class StorageService
         return connection;
     }
 
-    public IReadOnlyList<TeammateRecord> ReadPlayers()
+    public IReadOnlyList<TeammateRecord> ReadPlayers(IReadOnlySet<long>? steamFriends = null) =>
+        ReadPlayersWhere("match_count > 0", steamFriends);
+
+    internal IReadOnlyList<TeammateRecord> ReadCurrentPlayers(CurrentMatch match, IReadOnlySet<long>? steamFriends = null)
+    {
+        if (match.Players.Count == 0)
+            return [];
+
+        var ids = string.Join(",", match.Players.Select(p => p.SteamId64.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var saved = ReadPlayersWhere($"steamid64 IN ({ids})", steamFriends).ToDictionary(p => p.SteamId64);
+        return match.Players.Select(p =>
+        {
+            var record = saved.GetValueOrDefault(p.SteamId64);
+            return new TeammateRecord(p.SteamId64, p.Nickname, p.FirstSeen, p.LastSeen,
+                record?.MatchCount ?? 0, match.Map, steamFriends?.Contains(p.SteamId64) == true);
+        }).ToList();
+    }
+
+    private IReadOnlyList<TeammateRecord> ReadPlayersWhere(string condition, IReadOnlySet<long>? steamFriends = null)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT steamid64, nickname, first_seen, last_seen, match_count, last_map
-            FROM players ORDER BY last_seen DESC, steamid64;
+            FROM players WHERE {condition} ORDER BY last_seen DESC, steamid64;
             """;
         using var reader = command.ExecuteReader();
         var players = new List<TeammateRecord>();
         while (reader.Read())
         {
-            players.Add(new TeammateRecord(reader.GetInt64(0), reader.GetString(1),
+            var id = reader.GetInt64(0);
+            players.Add(new TeammateRecord(id, reader.GetString(1),
                 DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
                 DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)),
-                reader.GetInt32(4), reader.GetString(5)));
+                reader.GetInt32(4), reader.GetString(5), steamFriends?.Contains(id) == true));
         }
 
         return players;
+    }
+
+    public DailyRoster ReadPlayersByDate(DateOnly localDate, IReadOnlySet<long>? steamFriends = null)
+    {
+        var start = LocalMidnight(localDate);
+        var end = localDate == DateOnly.MaxValue ? DateTimeOffset.MaxValue : LocalMidnight(localDate.AddDays(1));
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.steamid64, p.nickname, s.id, s.map, s.mission,
+                   s.hostname, s.server_key, s.started_at, s.last_seen_at
+            FROM sessions s JOIN session_players sp ON sp.session_id = s.id
+            JOIN players p ON sp.steamid64 = p.steamid64
+            WHERE s.started_at < $end AND s.last_seen_at >= $start AND p.match_count > 0
+            ORDER BY s.last_seen_at DESC, s.id DESC;
+            """;
+        command.Parameters.AddWithValue("$start", start.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$end", end.ToUnixTimeMilliseconds() + (localDate == DateOnly.MaxValue ? 1 : 0));
+        using var reader = command.ExecuteReader();
+        var teammates = new Dictionary<long, (string Name, bool IsFriend, List<TeammateEncounter> Encounters)>();
+        while (reader.Read())
+        {
+            var id = reader.GetInt64(0);
+            if (!teammates.TryGetValue(id, out var player))
+            {
+                player = (reader.GetString(1), steamFriends?.Contains(id) == true, []);
+                teammates.Add(id, player);
+            }
+            var encounter = ReadEncounter(reader, 2);
+            player.Encounters.Add(encounter with
+            {
+                StartedAt = encounter.StartedAt < start ? start : encounter.StartedAt,
+                LastSeenAt = encounter.LastSeenAt >= end ? end.AddMilliseconds(-1) : encounter.LastSeenAt
+            });
+        }
+
+        var players = teammates.Select(pair =>
+        {
+            var (name, friend, encounters) = pair.Value;
+            return new TeammateRecord(pair.Key, name, encounters.Min(e => e.StartedAt),
+                encounters.Max(e => e.LastSeenAt), encounters.Count, encounters[0].Map, friend)
+            {
+                MapSummary = string.Join(" · ", encounters.Select(e => $"{e.Map} / {e.MissionDisplay}").Distinct())
+            };
+        }).ToList();
+        return new(players, teammates.ToDictionary(pair => pair.Key,
+            pair => (IReadOnlyList<TeammateEncounter>)pair.Value.Encounters));
+    }
+
+    public IReadOnlyList<DateOnly> ReadRecordedDates()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT s.started_at, s.last_seen_at FROM sessions s
+            WHERE EXISTS (SELECT 1 FROM session_players sp JOIN players p ON sp.steamid64 = p.steamid64
+                          WHERE sp.session_id = s.id AND p.match_count > 0);
+            """;
+        using var reader = command.ExecuteReader();
+        var dates = new HashSet<DateOnly>();
+        while (reader.Read())
+        {
+            var first = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)).LocalDateTime);
+            var last = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1)).LocalDateTime);
+            for (var day = first; day <= last; day = day.AddDays(1))
+            {
+                dates.Add(day);
+                if (day == last)
+                    break;
+            }
+        }
+        return dates.OrderDescending().ToList();
+    }
+
+    private static DateTimeOffset LocalMidnight(DateOnly day)
+    {
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        var zone = TimeZoneInfo.Local;
+        while (zone.IsInvalidTime(midnight))
+            midnight = midnight.AddMinutes(1);
+        var offset = zone.IsAmbiguousTime(midnight) ? zone.GetAmbiguousTimeOffsets(midnight).Max() : zone.GetUtcOffset(midnight);
+        return new DateTimeOffset(Math.Clamp(midnight.Ticks - offset.Ticks, DateTime.MinValue.Ticks, DateTime.MaxValue.Ticks),
+            TimeSpan.Zero);
     }
 
     public IReadOnlyList<TeammateEncounter> ReadEncounters(long steamId64)
@@ -80,17 +189,7 @@ public sealed class StorageService
         using var reader = command.ExecuteReader();
         var list = new List<TeammateEncounter>();
         while (reader.Read())
-        {
-            var host = reader.GetString(3);
-            var server = string.IsNullOrWhiteSpace(host) ? reader.GetString(4) : host;
-            list.Add(new TeammateEncounter(
-                reader.GetInt64(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                server,
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(5)),
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(6))));
-        }
+            list.Add(ReadEncounter(reader, 0));
 
         return list;
     }
@@ -110,24 +209,25 @@ public sealed class StorageService
         while (reader.Read())
         {
             var sid = reader.GetInt64(0);
-            var host = reader.GetString(4);
-            var server = string.IsNullOrWhiteSpace(host) ? reader.GetString(5) : host;
             if (!map.TryGetValue(sid, out var list))
             {
                 list = [];
                 map[sid] = list;
             }
 
-            list.Add(new TeammateEncounter(
-                reader.GetInt64(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                server,
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(6)),
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(7))));
+            list.Add(ReadEncounter(reader, 1));
         }
 
         return map.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<TeammateEncounter>)pair.Value);
+    }
+
+    private static TeammateEncounter ReadEncounter(SqliteDataReader reader, int column)
+    {
+        var host = reader.GetString(column + 3);
+        return new(reader.GetInt64(column), reader.GetString(column + 1), reader.GetString(column + 2),
+            string.IsNullOrWhiteSpace(host) ? reader.GetString(column + 4) : host,
+            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(column + 5)),
+            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(column + 6)));
     }
 
     public void ClearAll()
@@ -170,28 +270,25 @@ public sealed class StorageService
         return removed;
     }
 
-    private static void EnsureSessionColumns(SqliteConnection connection)
+    private static void EnsureColumns(SqliteTransaction transaction, string table, params (string Name, string Type)[] columns)
     {
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var pragma = connection.CreateCommand())
+        using (var pragma = transaction.Connection!.CreateCommand())
         {
-            pragma.CommandText = "PRAGMA table_info(sessions);";
+            pragma.Transaction = transaction;
+            pragma.CommandText = $"PRAGMA table_info({table});";
             using var reader = pragma.ExecuteReader();
             while (reader.Read())
                 existing.Add(reader.GetString(1));
         }
 
-        if (!existing.Contains("mission"))
+        foreach (var (name, type) in columns)
         {
-            using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE sessions ADD COLUMN mission TEXT NOT NULL DEFAULT '';";
-            alter.ExecuteNonQuery();
-        }
-
-        if (!existing.Contains("hostname"))
-        {
-            using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE sessions ADD COLUMN hostname TEXT NOT NULL DEFAULT '';";
+            if (existing.Contains(name))
+                continue;
+            using var alter = transaction.Connection!.CreateCommand();
+            alter.Transaction = transaction;
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {name} {type};";
             alter.ExecuteNonQuery();
         }
     }
