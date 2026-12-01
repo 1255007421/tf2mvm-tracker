@@ -110,6 +110,10 @@ export function form(children, action) {
 export const field = (label, control) => node('label', { class: 'field' }, node('span', {}, label), control);
 export const input = (name, options = {}) => node('input', { name, ...options });
 export const date = value => value ? timeFormat.format(new Date(value)) : '—';
+export const steamProfileLink = (steamId64, label = steamId64) => node('a', {
+  class: 'steam', href: 'https://steamcommunity.com/profiles/' + encodeURIComponent(steamId64),
+  target: '_blank', rel: 'noopener noreferrer'
+}, label);
 export const metric = (label, value, style = '') =>
   node('div', { class: 'metric ' + style }, node('span', {}, label), node('strong', { class: 'number' }, value));
 export const badge = (label, style = '') => node('span', { class: 'badge ' + style }, label);

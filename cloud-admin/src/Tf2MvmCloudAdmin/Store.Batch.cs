@@ -9,9 +9,43 @@ internal sealed record PlayerBatchRequest(string? Action,
 
 internal sealed partial class Store
 {
+    private const int BatchLimit = 5000;
+
+    public object ClientVoteBatch(string? token, ClientVoteBatchRequest request) => database.Run(db =>
+    {
+        var actor = RequireVotingRole(RequireClientActor(db, token));
+        if (request.Items is not { Count: >= 1 and <= BatchLimit } items)
+            throw new ApiFailure(400, $"请提交 1 至 {BatchLimit} 条评价。");
+
+        var now = Now;
+        var affected = new HashSet<long>();
+        foreach (var item in items)
+        {
+            if (item is null || !Input.IsSteamId(item.SteamId64))
+                throw new ApiFailure(400, "请输入有效的 SteamID64。");
+            if (!affected.Add(item.SteamId64))
+                throw new ApiFailure(400, "批量评价不能包含重复的 SteamID64。");
+            SetPlayerVote(db, actor, now,
+                new VoteRequest(item.SteamId64, item.Direction, item.Reason, item.ExpiresInDays, item.Nickname, null, null),
+                useSighting: false);
+        }
+        var version = RecalculateAndPublish(db, affected, now);
+        Audit(db, now, actor.Id, "批量提交评价", "", $"{items.Count} 条 · v{version}");
+        return new { Submitted = items.Count, Version = version };
+    });
+
+    public object DeleteMember(string? session, long id) => Authenticated(session, Managers, (db, actor, now) =>
+    {
+        var affected = new HashSet<long>();
+        var target = DeleteMemberRows(db, actor, id, affected);
+        var version = RecalculateAndPublish(db, affected, now);
+        Audit(db, now, actor.Id, "删除成员", id.ToString(), $"{target.DisplayName} · v{version}");
+        return new { Version = version };
+    });
+
     public object BatchMembers(string? session, MemberBatchRequest request) => Authenticated(session, Managers, (db, actor, now) =>
     {
-        if (request.Action is not ("set_roles" or "disable" or "enable"))
+        if (request.Action is not ("set_roles" or "disable" or "enable" or "delete"))
             throw new ApiFailure(400, "成员批量操作无效。");
         var ids = BatchIds(request.MemberIds, id => id > 0);
         var changingRoles = request.Action == "set_roles";
@@ -23,6 +57,12 @@ internal sealed partial class Store
         var changed = new List<long>();
         foreach (var id in ids)
         {
+            if (request.Action == "delete")
+            {
+                DeleteMemberRows(db, actor, id, affected, missingStatus: 400);
+                changed.Add(id);
+                continue;
+            }
             var target = ManageableMember(db, actor, id, missingStatus: 400);
             if (changingRoles)
             {
@@ -45,6 +85,31 @@ internal sealed partial class Store
         }
         return FinishBatch(db, actor, now, "批量管理成员", request.Action, changed, affected);
     });
+
+    private static Actor DeleteMemberRows(Queries db, Actor actor, long id, HashSet<long> affected, int missingStatus = 404)
+    {
+        if (id == actor.Id && !actor.IsCreator)
+            throw new ApiFailure(409, "不能删除当前登录账号。");
+        var target = ManageableMember(db, actor, id, missingStatus);
+        ProtectLastCreator(db, target);
+        if (id == actor.Id)
+            throw new ApiFailure(409, "不能删除当前登录账号。");
+
+        affected.UnionWith(db.All("""
+            SELECT steam_id FROM votes WHERE account_id = $id
+                OR sighting_id IN (SELECT id FROM sightings WHERE account_id = $id)
+            """, reader => reader.GetInt64(0), ("$id", id)));
+        db.Execute("""
+            UPDATE players_pool SET override_by = NULL WHERE override_by = $id;
+            UPDATE audit SET actor_id = NULL WHERE actor_id = $id;
+            DELETE FROM sessions WHERE account_id = $id;
+            DELETE FROM votes WHERE account_id = $id;
+            UPDATE votes SET sighting_id = NULL WHERE sighting_id IN (SELECT id FROM sightings WHERE account_id = $id);
+            DELETE FROM sightings WHERE account_id = $id;
+            DELETE FROM accounts WHERE id = $id;
+            """, ("$id", id));
+        return target.Actor;
+    }
 
     public object BatchPlayers(string? session, PlayerBatchRequest request) => Authenticated(session, Managers, (db, actor, now) =>
     {
@@ -97,8 +162,8 @@ internal sealed partial class Store
 
     private static long[] BatchIds(long[]? ids, Func<long, bool> valid)
     {
-        if (ids is not { Length: >= 1 and <= 200 } || ids.Any(id => !valid(id)))
-            throw new ApiFailure(400, "请选择 1 至 200 个有效目标。");
+        if (ids is not { Length: >= 1 and <= BatchLimit } || ids.Any(id => !valid(id)))
+            throw new ApiFailure(400, $"请选择 1 至 {BatchLimit} 个有效目标。");
         return ids.Distinct().ToArray();
     }
 

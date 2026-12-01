@@ -24,6 +24,7 @@ internal sealed record CloudSyncResult(CloudSyncStatus Status, CloudSyncState St
 
 internal sealed class CloudTierSyncService
 {
+    internal const int VoteBatchLimit = 5000;
     internal const string NoVotingRole = "当前账号尚未获得云端评价身份，仅支持同步云端分级库，请联系管理员授衔";
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
@@ -122,16 +123,42 @@ internal sealed class CloudTierSyncService
     public Task<CloudVoteResult> SubmitCloudVoteAsync(string cloudServerUrl, string apiToken, CloudVoteRequest vote,
         CancellationToken ct)
     {
-        ValidatePlayer(vote.SteamId64);
-        if (!Enum.IsDefined(vote.Direction) || vote.ExpiresInDays is not (null or 0) &&
-            (vote.Direction != CloudVoteDirection.Negative || vote.ExpiresInDays is not (30 or 90 or 180)))
-            throw new InvalidOperationException("请选择有效的评价方向。负面观察期可选永久、30、90 或 180 天。");
-
+        ValidateVote(vote);
         var request = CreateRequest(HttpMethod.Post, new Uri(GetServer(cloudServerUrl), "api/client/votes"), apiToken,
             requireToken: true);
         request.Content = JsonContent.Create(vote, options: JsonOptions);
         return SendVoteAsync(request, ct);
     }
+
+    public async Task<CloudBatchVoteResult> SubmitCloudVoteBatchAsync(string cloudServerUrl, string apiToken,
+        IReadOnlyList<CloudVoteRequest> items, CancellationToken ct)
+    {
+        if (items.Count is < 1 or > VoteBatchLimit)
+            throw new InvalidOperationException($"请提交 1 至 {VoteBatchLimit} 条评价。");
+
+        var steamIds = new HashSet<long>();
+        foreach (var vote in items)
+        {
+            ValidateVote(vote);
+            if (!steamIds.Add(vote.SteamId64))
+                throw new InvalidOperationException("批量评价不能包含重复的 SteamID64。");
+        }
+
+        var request = CreateRequest(HttpMethod.Post, new Uri(GetServer(cloudServerUrl), "api/client/votes/batch"), apiToken,
+            requireToken: true);
+        request.Content = JsonContent.Create(new { items }, options: JsonOptions);
+        var result = await WithTimeoutAsync(token => CallAsync<CloudBatchVoteResult>(request, token), ct).ConfigureAwait(false);
+        return result.Submitted == items.Count && result.Version >= 0
+            ? result : throw new InvalidDataException("云端返回了无效的批量评价数量或版本。");
+    }
+
+    internal static CloudVoteRequest[] MapLocalRatingsToCloudVotes(IEnumerable<LocalRating> ratings,
+        IReadOnlySet<PlayerTier> selectedTiers, int negativeObservationDays) =>
+        ratings.Where(rating => PlayerTierHelper.IsLocalTier(rating.Tier) && selectedTiers.Contains(rating.Tier))
+            .Select(rating => rating.Tier == PlayerTier.Green
+                ? new CloudVoteRequest(rating.SteamId64, rating.Nickname, CloudVoteDirection.Positive, rating.Reason, null)
+                : new CloudVoteRequest(rating.SteamId64, rating.Nickname, CloudVoteDirection.Negative, rating.Reason, negativeObservationDays))
+            .ToArray();
 
     public Task<CloudVoteResult> RevokeCloudVoteAsync(string cloudServerUrl, string apiToken, long steamId64,
         CancellationToken ct)
@@ -146,6 +173,14 @@ internal sealed class CloudTierSyncService
     {
         if (!SteamIdentity.IsIndividualSteamId64(steamId64))
             throw new InvalidOperationException("云端评价需要有效的队友 SteamID64。");
+    }
+
+    private static void ValidateVote(CloudVoteRequest vote)
+    {
+        ValidatePlayer(vote.SteamId64);
+        if (!Enum.IsDefined(vote.Direction) || vote.ExpiresInDays is not (null or 0) &&
+            (vote.Direction != CloudVoteDirection.Negative || vote.ExpiresInDays is not (30 or 90 or 180)))
+            throw new InvalidOperationException("请选择有效的评价方向。负面观察期可选永久、30、90 或 180 天。");
     }
 
     private async Task<CloudVoteResult> SendVoteAsync(HttpRequestMessage request, CancellationToken ct)

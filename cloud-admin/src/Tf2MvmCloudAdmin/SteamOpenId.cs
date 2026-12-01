@@ -53,12 +53,13 @@ internal static class SteamOpenId
     private static readonly string[] RequiredSigned = ["op_endpoint", "return_to", "response_nonce",
         "assoc_handle", "claimed_id", "identity"];
 
-    internal static IResult Start(HttpContext context, Store store, string? publicBaseUrl)
+    internal static IResult Start(HttpContext context, Store store, string? session, string? publicBaseUrl)
     {
         var origin = CallbackOrigin(context.Request, publicBaseUrl);
         var browserSecret = Store.NewSecret();
         var nonce = StateFor(origin, browserSecret);
-        store.SaveSteamState(nonce, StateLifetime);
+        var bind = string.Equals(context.Request.Query["mode"], "bind", StringComparison.Ordinal);
+        store.SaveSteamState(nonce, StateLifetime, bind, session);
         var cookie = BrowserCookie(origin);
         cookie.MaxAge = StateLifetime;
         context.Response.Cookies.Append(BrowserCookieName(origin), browserSecret, cookie);
@@ -74,8 +75,8 @@ internal static class SteamOpenId
         }));
     }
 
-    internal static async Task<Store.LoginResult> Complete(HttpContext context, Store store,
-        ISteamOpenIdVerifier verifier, string? publicBaseUrl)
+    internal static async Task<Store.LoginResult?> Complete(HttpContext context, Store store,
+        ISteamOpenIdVerifier verifier, ISteamProfileFetcher profiles, string? session, string? publicBaseUrl)
     {
         var request = context.Request;
         var origin = CallbackOrigin(request, publicBaseUrl);
@@ -90,8 +91,7 @@ internal static class SteamOpenId
             throw new ApiFailure(400, InvalidState);
 
         var assertion = ReadAssertion(request.Query, ReturnTo(origin, nonce));
-        if (!store.ConsumeSteamState(nonce))
-            throw new ApiFailure(400, InvalidState);
+        var state = store.ConsumeSteamState(nonce) ?? throw new ApiFailure(400, InvalidState);
         context.Response.Cookies.Delete(cookieName, BrowserCookie(origin));
 
         if (!await verifier.VerifyAsync(assertion, context.RequestAborted))
@@ -101,7 +101,16 @@ internal static class SteamOpenId
                 out var steamId) || !Input.IsSteamId(steamId))
             throw new ApiFailure(400, "Steam 返回的账号标识无效。");
 
-        return store.LoginWithSteam(steamId);
+        if (state.BindAccountId is { } accountId)
+        {
+            store.BindSteam(session, accountId, steamId);
+            return null;
+        }
+
+        if (store.TryLoginWithSteam(steamId) is { } existing)
+            return existing;
+        var nickname = await profiles.FetchNicknameAsync(steamId, context.RequestAborted);
+        return store.RegisterWithSteam(steamId, nickname);
     }
 
     private static Dictionary<string, string> ReadAssertion(IQueryCollection query, string returnTo)

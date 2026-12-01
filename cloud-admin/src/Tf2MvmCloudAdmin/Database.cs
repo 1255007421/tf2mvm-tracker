@@ -34,6 +34,8 @@ internal sealed class Database(string filename)
         if (!db.All("PRAGMA table_info(accounts)", reader => reader.GetString(1)).Contains("steam_id"))
             db.Execute("ALTER TABLE accounts ADD COLUMN steam_id INTEGER");
         db.Execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_steam_id ON accounts(steam_id) WHERE steam_id IS NOT NULL");
+        if (!db.All("PRAGMA table_info(openid_states)", reader => reader.GetString(1)).Contains("bind_account_id"))
+            db.Execute("ALTER TABLE openid_states ADD COLUMN bind_account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE");
 
         if (!db.All("PRAGMA table_info(players_pool)", reader => reader.GetString(1)).Contains("nickname"))
         {
@@ -53,6 +55,13 @@ internal sealed class Database(string filename)
             db.Execute("ALTER TABLE votes ADD COLUMN map TEXT NOT NULL DEFAULT ''");
         if (!voteColumns.Contains("mission"))
             db.Execute("ALTER TABLE votes ADD COLUMN mission TEXT NOT NULL DEFAULT ''");
+        db.Execute("""
+            CREATE INDEX IF NOT EXISTS openid_states_bind_account ON openid_states(bind_account_id);
+            CREATE INDEX IF NOT EXISTS players_pool_override_by ON players_pool(override_by);
+            CREATE INDEX IF NOT EXISTS players_pool_latest_sighting ON players_pool(latest_sighting_id);
+            CREATE INDEX IF NOT EXISTS votes_sighting ON votes(sighting_id);
+            CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor_id);
+            """);
         db.Execute("INSERT OR IGNORE INTO settings (id, updated_at) VALUES (1, $now)", ("$now", now));
         transaction.Commit();
     }
@@ -113,7 +122,8 @@ internal sealed class Database(string filename)
         );
         CREATE TABLE IF NOT EXISTS openid_states (
           nonce TEXT PRIMARY KEY,
-          expires_at INTEGER NOT NULL
+          expires_at INTEGER NOT NULL,
+          bind_account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS sessions (
           session_hash BLOB PRIMARY KEY,

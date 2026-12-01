@@ -21,8 +21,9 @@ internal sealed partial class Store(Database database, TimeProvider clock)
         public long? SteamId64 { get; init; }
     }
 
-    internal sealed record Profile(long Id, string Username, string DisplayName, Role[] Roles);
+    internal sealed record Profile(long Id, string Username, string DisplayName, Role[] Roles, string? SteamId64);
     internal sealed record LoginResult(Profile User, string Session, DateTime ExpiresAt, string? ApiToken);
+    internal sealed record SteamState(long? BindAccountId);
     private sealed record StoredCredentials(Actor Actor, byte[] Salt, byte[] PasswordHash, bool Disabled,
         bool InitialTokenPending);
 
@@ -77,32 +78,75 @@ internal sealed partial class Store(Database database, TimeProvider clock)
         return StartSession(db, account.Actor, now, token);
     });
 
-    public void SaveSteamState(string nonce, TimeSpan lifetime) => database.Run(db =>
-        db.Execute("INSERT INTO openid_states (nonce, expires_at) VALUES ($nonce, $expires)",
-            ("$nonce", nonce), ("$expires", Now + (long)lifetime.TotalMilliseconds)));
-
-    public bool ConsumeSteamState(string nonce) => database.Run(db =>
-        db.Execute("DELETE FROM openid_states WHERE nonce = $nonce AND expires_at > $now",
-            ("$nonce", nonce), ("$now", Now)) == 1);
-
-    public LoginResult LoginWithSteam(long steamId) => database.Run(db =>
+    public void SaveSteamState(string nonce, TimeSpan lifetime, bool bind, string? session) => database.Run(db =>
     {
         var now = Now;
-        var stored = CredentialsFor(db, "steam_id", steamId);
-        if (stored is not null)
-        {
-            if (stored.Disabled)
-                throw new ApiFailure(403, "该 Steam 账号已禁用。");
-            return StartSession(db, stored.Actor, now, null);
-        }
+        var actor = bind ? SessionActor(db, session, now) ?? throw new ApiFailure(401, "请先登录。") : null;
+        if (actor?.SteamId64 is not null)
+            throw new ApiFailure(409, "当前账号已绑定 Steam。");
+        return db.Execute("""
+            INSERT INTO openid_states (nonce, expires_at, bind_account_id) VALUES ($nonce, $expires, $account)
+            """, ("$nonce", nonce), ("$expires", now + (long)lifetime.TotalMilliseconds), ("$account", actor?.Id));
+    });
 
+    public SteamState? ConsumeSteamState(string nonce) => database.Run(db => db.One("""
+        DELETE FROM openid_states WHERE nonce = $nonce AND expires_at > $now RETURNING bind_account_id
+        """, reader => new SteamState(reader.IsDBNull(0) ? null : reader.GetInt64(0)), ("$nonce", nonce), ("$now", Now)));
+
+    public void BindSteam(string? session, long accountId, long steamId) => Authenticated(session, null, (db, actor, now) =>
+    {
+        if (actor.Id != accountId)
+            throw new ApiFailure(403, "请使用发起绑定的账号完成 Steam 验证。");
+        if (actor.SteamId64 is not null)
+            throw new ApiFailure(409, "当前账号已绑定 Steam。");
+        if (CredentialsFor(db, "steam_id", steamId) is not null)
+            throw new ApiFailure(409, "该 Steam 账号已被其他成员绑定。");
+        db.Execute("UPDATE accounts SET steam_id = $steam WHERE id = $id", ("$steam", steamId), ("$id", accountId));
+        db.Execute("DELETE FROM openid_states WHERE bind_account_id = $id", ("$id", accountId));
+        Audit(db, now, actor.Id, "绑定Steam", accountId.ToString(), Input.SteamId(steamId));
+        return true;
+    });
+
+    public object UnbindMemberSteam(string? session, long id) => Authenticated(session, Role.Creator, (db, actor, now) =>
+    {
+        var target = ManageableMember(db, actor, id);
+        if (target.Actor.SteamId64 is null)
+            return new { Ok = true };
+        if (target.PasswordHash.Length == 0)
+            throw new ApiFailure(409, "请先为该成员设置密码再解绑 Steam，防止账号无法登录。");
+        db.Execute("UPDATE accounts SET steam_id = NULL WHERE id = $id", ("$id", id));
+        Audit(db, now, actor.Id, "解绑Steam", id.ToString(), Input.SteamId(target.Actor.SteamId64.Value));
+        return new { Ok = true };
+    });
+
+    public LoginResult? TryLoginWithSteam(long steamId) => database.Run(db => ExistingSteamLogin(db, steamId, Now));
+
+    public LoginResult RegisterWithSteam(long steamId, string? nickname) => database.Run(db =>
+    {
+        var now = Now;
+        if (ExistingSteamLogin(db, steamId, now) is { } existing)
+            return existing;
         var steamName = Input.SteamId(steamId);
         var username = "steam_" + steamName;
-        var displayName = "Steam_" + steamName;
+        while (UsernameTaken(db, username))
+            username = $"steam_{steamName}_{NewSecret()[..8]}";
+        var displayName = Input.Text(nickname, 80);
+        if (displayName.Length == 0)
+            displayName = "Steam_" + steamName;
         var id = AddAccount(db, username, displayName, null, Role.None, initialTokenPending: true, steamId: steamId);
         Audit(db, now, id, "Steam注册", id.ToString(), steamName);
-        return StartSession(db, new Actor(id, username, displayName, Role.None), now, null);
+        return StartSession(db, new Actor(id, username, displayName, Role.None) { SteamId64 = steamId }, now, null);
     });
+
+    private static LoginResult? ExistingSteamLogin(Queries db, long steamId, long now)
+    {
+        var stored = CredentialsFor(db, "steam_id", steamId);
+        if (stored is null)
+            return null;
+        if (stored.Disabled)
+            throw new ApiFailure(403, "该 Steam 账号已禁用。");
+        return StartSession(db, stored.Actor, now, null);
+    }
 
     public object ClientMe(string? token) => database.Run(db =>
     {
@@ -117,7 +161,7 @@ internal sealed partial class Store(Database database, TimeProvider clock)
         return new { Ok = true };
     });
 
-    public object Members(string? session) => Authenticated(session, Managers, (db, actor, _) =>
+    public object Members(string? session) => Authenticated(session, Voters, (db, actor, _) =>
     {
         var weights = GetWeights(db);
         return db.All("""
@@ -220,6 +264,24 @@ internal sealed partial class Store(Database database, TimeProvider clock)
             return new { Ok = true };
         });
 
+    public Profile UpdateProfile(string? session, ProfileUpdate request) => Authenticated(session, null, (db, actor, now) =>
+    {
+        var displayName = DisplayName(request.DisplayName);
+        var username = request.Username?.Trim() ?? actor.Username;
+        if (username != actor.Username)
+        {
+            username = ValidateUsername(username);
+            if (UsernameTaken(db, username, actor.Id))
+                throw new ApiFailure(409, "该用户名已存在。");
+        }
+        if (displayName == actor.DisplayName && username == actor.Username)
+            return ToProfile(actor);
+        db.Execute("UPDATE accounts SET username = $username, display_name = $display WHERE id = $id",
+            ("$username", username), ("$display", displayName), ("$id", actor.Id));
+        Audit(db, now, actor.Id, "修改个人资料", actor.Id.ToString(), $"{actor.Username} → {username} · {displayName}");
+        return ToProfile(actor with { Username = username, DisplayName = displayName });
+    });
+
     public object RotateMemberToken(string? session, long id) => Authenticated(session, Managers, (db, actor, now) =>
     {
         var target = ManageableMember(db, actor, id);
@@ -251,10 +313,10 @@ internal sealed partial class Store(Database database, TimeProvider clock)
 
     private static Actor? SessionActor(Queries db, string? session, long now) => session is { Length: 43 }
         ? db.One("""
-            SELECT a.id, a.username, a.display_name, a.roles
+            SELECT a.id, a.username, a.display_name, a.roles, a.steam_id
             FROM sessions s JOIN accounts a ON a.id = s.account_id
             WHERE s.session_hash = $hash AND s.expires_at > $now AND a.is_disabled = 0
-            """, ReadActor, ("$hash", HashSecret(session)), ("$now", now))
+            """, reader => ReadActorWithSteam(reader, 4), ("$hash", HashSecret(session)), ("$now", now))
         : null;
 
     private static Actor? TokenActor(Queries db, string? token) => token is { Length: 50 } &&
@@ -262,7 +324,7 @@ internal sealed partial class Store(Database database, TimeProvider clock)
         ? db.One("""
             SELECT id, username, display_name, roles, steam_id FROM accounts
             WHERE token_hash = $hash AND is_disabled = 0
-            """, reader => ReadActor(reader) with { SteamId64 = reader.IsDBNull(4) ? null : reader.GetInt64(4) },
+            """, reader => ReadActorWithSteam(reader, 4),
             ("$hash", HashSecret(token)))
         : null;
 
@@ -279,7 +341,11 @@ internal sealed partial class Store(Database database, TimeProvider clock)
     private static Actor ReadActor(SqliteDataReader reader) =>
         new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), (Role)reader.GetInt32(3));
 
-    private static Profile ToProfile(Actor actor) => new(actor.Id, actor.Username, actor.DisplayName, Roles.List(actor.Roles));
+    private static Actor ReadActorWithSteam(SqliteDataReader reader, int steamColumn) =>
+        ReadActor(reader) with { SteamId64 = reader.IsDBNull(steamColumn) ? null : reader.GetInt64(steamColumn) };
+
+    private static Profile ToProfile(Actor actor) => new(actor.Id, actor.Username, actor.DisplayName, Roles.List(actor.Roles),
+        actor.SteamId64 is { } steamId ? Input.SteamId(steamId) : null);
 
     private static StoredCredentials? CredentialsFor(Queries db, string field, object value)
     {
@@ -291,9 +357,9 @@ internal sealed partial class Store(Database database, TimeProvider clock)
             _ => throw new ArgumentOutOfRangeException(nameof(field))
         };
         return db.One("""
-            SELECT id, username, display_name, roles, salt, password_hash, is_disabled, initial_token_pending
+            SELECT id, username, display_name, roles, salt, password_hash, is_disabled, initial_token_pending, steam_id
             FROM accounts WHERE 
-            """ + condition, reader => new StoredCredentials(ReadActor(reader), (byte[])reader[4],
+            """ + condition, reader => new StoredCredentials(ReadActorWithSteam(reader, 8), (byte[])reader[4],
                 (byte[])reader[5], reader.GetBoolean(6), reader.GetBoolean(7)), ("$value", value));
     }
 
@@ -306,7 +372,7 @@ internal sealed partial class Store(Database database, TimeProvider clock)
     }
 
     private static bool CanManage(Actor actor, Actor target) =>
-        actor.IsCreator || target.Roles is Role.None or Role.Evaluator;
+        actor.IsCreator || ((actor.Roles & Role.Owner) != 0 && target.Roles is Role.None or Role.Evaluator);
 
     private static void CheckGrant(Actor actor, Role roles)
     {
@@ -343,8 +409,7 @@ internal sealed partial class Store(Database database, TimeProvider clock)
     {
         if (steamId is null)
             ValidatePassword(password);
-        if (db.One("SELECT id FROM accounts WHERE username = $username", reader => reader.GetInt64(0),
-                ("$username", username)) != 0)
+        if (UsernameTaken(db, username))
             throw new ApiFailure(409, "该用户名已存在。");
         var salt = steamId is null ? RandomNumberGenerator.GetBytes(16) : [];
         var hash = steamId is null ? PasswordHash(password!, salt) : [];
@@ -354,6 +419,10 @@ internal sealed partial class Store(Database database, TimeProvider clock)
             """, reader => reader.GetInt64(0), ("$username", username), ("$display", displayName), ("$salt", salt),
             ("$hash", hash), ("$roles", (int)roles), ("$pending", initialTokenPending), ("$steam", steamId));
     }
+
+    private static bool UsernameTaken(Queries db, string username, long? exceptId = null) =>
+        db.One("SELECT 1 FROM accounts WHERE username = $username AND ($except IS NULL OR id <> $except)",
+            reader => reader.GetBoolean(0), ("$username", username), ("$except", exceptId));
 
     private static void SetPassword(Queries db, long id, string? password)
     {

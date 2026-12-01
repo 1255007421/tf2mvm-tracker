@@ -1,0 +1,51 @@
+<Window x:Class="Tf2MvmTracker.Views.CloudBatchUploadDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="批量上传到云端" Width="530" Height="415" MinWidth="430" MinHeight="330"
+        Icon="pack://application:,,,/Tf2MvmTracker;component/Assets/app.ico"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Style="{StaticResource TrackerWindowStyle}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="4" Background="{DynamicResource HazardStripe}"/>
+        <Border DockPanel.Dock="Top" Padding="18,12" Background="{DynamicResource SteelPlate}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
+            <TextBlock x:Name="AccountText" Foreground="{DynamicResource InkSecondary}" TextWrapping="Wrap"/>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="16,12" Background="{DynamicResource HeaderFill}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
+            <StackPanel>
+                <TextBlock x:Name="FeedbackText" Visibility="Collapsed" Margin="0,0,0,8"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <WrapPanel HorizontalAlignment="Right">
+                    <Button x:Name="CancelButton" Content="取消" IsCancel="True" Margin="0,0,8,0"/>
+                    <Button x:Name="SubmitButton" Content="提交云端评价" Click="SubmitVotes" IsDefault="True"
+                            Style="{StaticResource PrimaryButton}"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="16,12">
+                <StackPanel x:Name="UploadForm">
+                    <TextBlock Text="选择本地评价分级" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <WrapPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="RedBox" Margin="0,0,16,6"/>
+                        <CheckBox x:Name="OrangeBox" Margin="0,0,16,6"/>
+                        <CheckBox x:Name="YellowBox" Margin="0,0,16,6"/>
+                        <CheckBox x:Name="GreenBox" Margin="0,0,0,6"/>
+                    </WrapPanel>
+                    <Label Content="负面观察期" Target="{Binding ElementName=ExpiryBox}"
+                           Foreground="{DynamicResource Ink}" Padding="0,4,0,6"/>
+                    <ComboBox x:Name="ExpiryBox" DisplayMemberPath="Label" SelectedValuePath="Days"
+                              HorizontalAlignment="Left" MinWidth="135"/>
+                </StackPanel>
+                <Border Style="{StaticResource CardBorder}" Margin="0,14,0,0">
+                    <StackPanel>
+                        <TextBlock x:Name="VoteCountText" FontWeight="SemiBold" Margin="0,0,0,4"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="仅提交已选中的本地评价，不上传未评价路人或地图/任务。"
+                                   Foreground="{DynamicResource InkSecondary}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

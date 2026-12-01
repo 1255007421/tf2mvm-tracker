@@ -391,9 +391,9 @@ public sealed partial class CloudHttpTests
         Assert.Equal(NoVotingRole, (await Body(response, HttpStatusCode.Forbidden)).GetProperty("error").GetString());
     }
 
-    private static async Task<SteamFlow> BeginSteam(HttpClient browser)
+    private static async Task<SteamFlow> BeginSteam(HttpClient browser, bool bind = false)
     {
-        using var redirect = await browser.GetAsync("/api/auth/steam/start");
+        using var redirect = await browser.GetAsync(bind ? "/api/auth/steam/start?mode=bind" : "/api/auth/steam/start");
         Assert.Equal(HttpStatusCode.Found, redirect.StatusCode);
         return ReadFlow(redirect);
     }

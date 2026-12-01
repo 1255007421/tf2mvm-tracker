@@ -15,19 +15,20 @@ public partial class AlertAndCloudSettingsWindow : Window
     private readonly AlertSoundPlayer _sounds;
     private readonly Action<RiskNotification> _notify;
     private readonly Func<AppConfig, Task<(string Message, CloudSyncState? State)>> _sync;
-    private readonly CloudTierSyncService _cloud;
+    private readonly Func<string, string, Task<CloudClientIdentity>> _verifyIdentity;
     private readonly CancellationToken _lifetime;
     internal AppConfig SavedConfig { get; private set; }
+    internal bool? VerifiedCanVote { get; private set; }
 
     internal AlertAndCloudSettingsWindow(AppConfig current, CloudSyncState state, AlertSoundPlayer sounds,
         Action<RiskNotification> notify, Func<AppConfig, Task<(string Message, CloudSyncState? State)>> sync,
-        CloudTierSyncService cloud, CancellationToken lifetime)
+        Func<string, string, Task<CloudClientIdentity>> verifyIdentity, CancellationToken lifetime)
     {
         _current = SavedConfig = current;
         _sounds = sounds;
         _notify = notify;
         _sync = sync;
-        _cloud = cloud;
+        _verifyIdentity = verifyIdentity;
         _lifetime = lifetime;
         InitializeComponent();
         WindowTheme.Apply(this);
@@ -51,8 +52,14 @@ public partial class AlertAndCloudSettingsWindow : Window
         VpkStatusText.Text = available ? "已找到 TF2 音效包" : "TF2 音效包不可用时播放合成音";
         VpkStatusText.SetResourceReference(TextBlock.ForegroundProperty, available ? "Success" : "Muted");
         ShowCloudState(state);
-        CloudUrlBox.TextChanged += (_, _) => IdentityStatusText.Text = "";
-        TokenBox.PasswordChanged += (_, _) => IdentityStatusText.Text = "";
+        CloudUrlBox.TextChanged += (_, _) => ClearVerifiedIdentity();
+        TokenBox.PasswordChanged += (_, _) => ClearVerifiedIdentity();
+    }
+
+    private void ClearVerifiedIdentity()
+    {
+        VerifiedCanVote = null;
+        IdentityStatusText.Text = "";
     }
 
     private void ShowCloudState(CloudSyncState state)
@@ -157,7 +164,8 @@ public partial class AlertAndCloudSettingsWindow : Window
         IdentityStatusText.SetResourceReference(TextBlock.ForegroundProperty, "InkSecondary");
         try
         {
-            var identity = await _cloud.GetClientMeAsync(CloudUrlBox.Text, TokenBox.Password, _lifetime);
+            var identity = await _verifyIdentity(CloudUrlBox.Text, TokenBox.Password);
+            VerifiedCanVote = identity.CanVote;
             var roles = identity.Roles.Count == 0 ? "无评价身份" : string.Join("、", identity.Roles.Select(RoleName));
             var access = identity.CanVote ? "可以提交云端评价。" : CloudTierSyncService.NoVotingRole;
             IdentityStatusText.Text = $"{identity.DisplayName}（{identity.Username}） · {roles}\n{access}";
@@ -165,6 +173,7 @@ public partial class AlertAndCloudSettingsWindow : Window
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
         {
+            VerifiedCanVote = false;
             IdentityStatusText.Text = ex.Message;
             IdentityStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         }

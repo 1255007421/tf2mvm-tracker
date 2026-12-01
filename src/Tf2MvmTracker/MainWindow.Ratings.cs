@@ -23,8 +23,13 @@ public partial class MainWindow
     private readonly MatchAlertService _riskAlerts = new();
     private readonly AlertSoundPlayer _alertSoundPlayer;
     private readonly CloudTierSyncService _cloudTier;
+    private static readonly DependencyPropertyKey CanCloudVotePropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(CanCloudVote), typeof(bool), typeof(MainWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty CanCloudVoteProperty = CanCloudVotePropertyKey.DependencyProperty;
+    public bool CanCloudVote => (bool)GetValue(CanCloudVoteProperty);
+    private long _cloudIdentityCheck;
     private int _cloudChecks;
-    private bool _editingCloudRating;
+    private bool _cloudRatingBusy;
     private string _cloudStatus = "";
 
     private PlayerTier SelectedTierFilter => TierFilterBox.SelectedValue is PlayerTier value ? value : PlayerTier.None;
@@ -40,9 +45,7 @@ public partial class MainWindow
         switch (item.Tag)
         {
             case "Rate": RateTeammate(item, e); break;
-            case "CloudRate" when item.DataContext is TeammateRecord player:
-                await EditCloudRatingAsync(this, player);
-                break;
+            case "CloudRate": await RateTeammateInCloudAsync(item); break;
             case "Web": OpenWeb(item, e); break;
             case "Steam": OpenSteam(item, e); break;
             case "CopyProfile": CopyProfile(item, e); break;
@@ -55,6 +58,14 @@ public partial class MainWindow
     {
         if (sender is FrameworkElement { DataContext: TeammateRecord player })
             EditLocalRating(this, player);
+    }
+
+    private async void RateTeammateInCloud(object sender, RoutedEventArgs e) => await RateTeammateInCloudAsync(sender);
+
+    private async Task RateTeammateInCloudAsync(object sender)
+    {
+        if (sender is FrameworkElement { DataContext: TeammateRecord player })
+            await EditCloudRatingAsync(this, player);
     }
 
     private bool EditLocalRating(Window owner, TeammateRecord player)
@@ -83,21 +94,16 @@ public partial class MainWindow
 
     private async Task<bool> EditCloudRatingAsync(Window owner, TeammateRecord player)
     {
-        if (_editingCloudRating || _quitting)
+        if (_cloudRatingBusy || _quitting)
             return false;
-        _editingCloudRating = true;
+        _cloudRatingBusy = true;
         var config = _config;
         try
         {
-            var token = ConfigStore.ReadSecret(config.ProtectedCloudApiToken);
-            var identity = await _cloudTier.GetClientMeAsync(config.CloudServerUrl, token, _updateLifetime.Token);
+            var token = ReadCloudToken(config);
+            var identity = await RequireCloudVotingIdentityAsync(config.CloudServerUrl, token);
             if (_quitting || !owner.IsVisible)
                 return false;
-            if (!identity.CanVote)
-            {
-                ShowCloudRatingWarning(owner, CloudTierSyncService.NoVotingRole);
-                return false;
-            }
 
             var rating = _storage.ReadRatingMap([player.SteamId64]).GetValueOrDefault(player.SteamId64);
             var editor = new CloudRatingDialogWindow(player with { Rating = rating }, identity, _cloudTier,
@@ -119,18 +125,129 @@ public partial class MainWindow
         catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
         {
             if (!_quitting)
-                ShowCloudRatingWarning(owner, ex is CryptographicException or FormatException
-                    ? "无法读取访问令牌，请在「预警与云端设置」重新填写令牌。" : ex.Message);
+                ShowCloudRatingWarning(owner, ex.Message);
             return false;
         }
-        finally { _editingCloudRating = false; }
+        finally { _cloudRatingBusy = false; }
     }
 
-    private void ShowCloudRatingWarning(Window owner, string message)
+    private async void UploadCloudRatings(object sender, RoutedEventArgs e)
+    {
+        if (_cloudRatingBusy || _quitting)
+            return;
+        _cloudRatingBusy = true;
+        BatchUploadButton.IsEnabled = false;
+        var config = _config;
+        try
+        {
+            var token = ReadCloudToken(config);
+            var identity = await RequireCloudVotingIdentityAsync(config.CloudServerUrl, token);
+            if (_quitting || !IsVisible)
+                return;
+
+            var dialog = new CloudBatchUploadDialogWindow(_storage.ReadLocalRatings(), identity, _cloudTier,
+                config.CloudServerUrl, token, _updateLifetime.Token) { Owner = this };
+            var completed = dialog.ShowDialog() == true;
+            if (_quitting || dialog.Submitted == 0)
+                return;
+
+            var (syncMessage, state) = await CheckCloudAsync(config, manual: true, forceSnapshot: true);
+            if (!_quitting)
+            {
+                var message = $"已提交 {dialog.Submitted} 条云端评价。";
+                if (!completed)
+                    message += $"剩余 {dialog.Pending} 条未确认提交。";
+                SetDetail(message + syncMessage, isWarning: !completed || state is null,
+                    isSuccess: completed && state is not null);
+            }
+        }
+        catch (OperationCanceledException) when (_quitting) { }
+        catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
+        {
+            if (!_quitting)
+                ShowCloudRatingWarning(this, ex.Message, "批量上传到云端");
+        }
+        finally
+        {
+            _cloudRatingBusy = false;
+            if (!_quitting)
+                BatchUploadButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowCloudRatingWarning(Window owner, string message, string title = "云端评价")
     {
         SetDetail(message, isWarning: true);
         if (owner.IsVisible)
-            MessageBox.Show(owner, message, "云端评价", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(owner, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void SetCloudVotingAccess(bool canVote)
+    {
+        if (CanCloudVote == canVote)
+            return;
+        SetValue(CanCloudVotePropertyKey, canVote);
+        RosterActionsColumn.MinWidth = canVote ? 274 : 244;
+        RosterActionsColumn.Width = new DataGridLength(canVote ? 278 : 248);
+    }
+
+    private async Task RefreshCloudVotingAccessAsync()
+    {
+        if (_quitting || string.IsNullOrWhiteSpace(_config.ProtectedCloudApiToken) ||
+            !CloudTierSyncService.TryNormalizeServerUrl(_config.CloudServerUrl, out _))
+            return;
+        try
+        {
+            await CheckCloudIdentityAsync(_config.CloudServerUrl, ReadCloudToken(_config));
+        }
+        catch (OperationCanceledException) when (_quitting) { }
+        catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex)) { }
+    }
+
+    private async Task<CloudClientIdentity> RequireCloudVotingIdentityAsync(string serverUrl, string token)
+    {
+        var identity = await CheckCloudIdentityAsync(serverUrl, token);
+        if (!MatchesCloudCredentials(serverUrl, token))
+            throw new InvalidOperationException("云端设置已更改，请重试。");
+        if (!identity.CanVote)
+            throw new InvalidOperationException(CloudTierSyncService.NoVotingRole);
+        return identity;
+    }
+
+    private async Task<CloudClientIdentity> CheckCloudIdentityAsync(string serverUrl, string token)
+    {
+        var check = MatchesCloudCredentials(serverUrl, token) ? ++_cloudIdentityCheck : 0;
+        var canVote = false;
+        try
+        {
+            var identity = await _cloudTier.GetClientMeAsync(serverUrl, token, _updateLifetime.Token);
+            canVote = identity.CanVote;
+            return identity;
+        }
+        finally
+        {
+            if (!_quitting && check != 0 && check == _cloudIdentityCheck)
+                SetCloudVotingAccess(canVote);
+        }
+    }
+
+    private bool MatchesCloudCredentials(string serverUrl, string token)
+    {
+        if (!CloudTierSyncService.TryNormalizeServerUrl(serverUrl, out var server) ||
+            !CloudTierSyncService.TryNormalizeServerUrl(_config.CloudServerUrl, out var savedServer) ||
+            !string.Equals(server!.AbsoluteUri, savedServer!.AbsoluteUri, StringComparison.Ordinal))
+            return false;
+        try { return string.Equals(ReadCloudToken(_config).Trim(), token.Trim(), StringComparison.Ordinal); }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private static string ReadCloudToken(AppConfig config)
+    {
+        try { return ConfigStore.ReadSecret(config.ProtectedCloudApiToken); }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            throw new InvalidOperationException("无法读取访问令牌，请在「预警与云端设置」重新填写令牌。", ex);
+        }
     }
 
     private void CopySteamId(object sender, RoutedEventArgs e)
@@ -195,13 +312,17 @@ public partial class MainWindow
         {
             var state = _storage.ReadCloudSyncState();
             var dialog = new AlertAndCloudSettingsWindow(_config, state, _alertSoundPlayer,
-                ShowRiskNotification, config => CheckCloudAsync(config, manual: true), _cloudTier,
+                ShowRiskNotification, config => CheckCloudAsync(config, manual: true), CheckCloudIdentityAsync,
                 _updateLifetime.Token) { Owner = owner };
             if (dialog.ShowDialog() != true)
                 return null;
             var updated = dialog.SavedConfig;
             _configStore.Save(updated);
             _config = updated;
+            _cloudIdentityCheck++;
+            SetCloudVotingAccess(dialog.VerifiedCanVote == true);
+            if (dialog.VerifiedCanVote is null)
+                _ = RefreshCloudVotingAccessAsync();
             if (!updated.EnableCloudTierSync)
                 _cloudStatus = "";
             SetDetail("已保存预警与云端设置。", isSuccess: true);

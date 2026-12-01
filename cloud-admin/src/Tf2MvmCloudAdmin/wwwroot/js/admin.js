@@ -1,7 +1,7 @@
 import {
   api, badge, button, closeModal, confirmAction, copyText, date, debounce, empty, field, form, heading,
   input, metric, node, notify, openModal, pager, panel, params, passwordInput, roleBadges, roleLabel,
-  showToken, submit, table, tierBadge, tierLabel, tierNames
+  showToken, steamProfileLink, submit, table, tierBadge, tierLabel, tierNames
 } from './ui.js';
 import { batchSelection } from './batch.js';
 
@@ -57,25 +57,32 @@ function roleInputs(creator, selected = []) {
   return roles.map(role => input('roles', { type: 'checkbox', value: role, checked: selected.includes(role) }));
 }
 
-function memberBatch(creator, reload) {
+function memberBatch(creator, userId, reload) {
   return batchSelection((memberIds, clear) => {
     const action = node('select', { name: 'action' },
       node('option', { value: 'set_roles' }, '授衔或撤衔'),
       node('option', { value: 'disable' }, '禁用'),
-      node('option', { value: 'enable' }, '启用'));
+      node('option', { value: 'enable' }, '启用'),
+      node('option', { value: 'delete', disabled: memberIds.includes(userId) }, '删除所选成员'));
     const roles = node('fieldset', {}, node('legend', {}, '设为以下身份'),
       node('div', { class: 'stack-tight' }, roleInputs(creator).map(control =>
         node('label', { class: 'row' }, control, roleLabel[control.value])),
       node('p', { class: 'muted small' }, '留空表示撤销评价身份。')));
     const disableNote = node('p', { class: 'muted small', hidden: true }, '禁用会吊销已选成员的会话和客户端令牌。');
+    const deleteNote = node('p', { class: 'form-error', hidden: true },
+      '删除将永久移除所选成员的账号、评价和对局记录，并重新计算受影响玩家的分级。');
     const confirm = submit('应用到 ' + memberIds.length + ' 名成员');
     action.addEventListener('change', () => {
       roles.hidden = action.value !== 'set_roles';
       disableNote.hidden = action.value !== 'disable';
-      confirm.classList.toggle('danger', !disableNote.hidden);
-      confirm.classList.toggle('primary', disableNote.hidden);
+      deleteNote.hidden = action.value !== 'delete';
+      const dangerous = !disableNote.hidden || !deleteNote.hidden;
+      confirm.classList.toggle('danger', dangerous);
+      confirm.classList.toggle('primary', !dangerous);
+      confirm.textContent = deleteNote.hidden ? '应用到 ' + memberIds.length + ' 名成员' :
+        '确认删除 ' + memberIds.length + ' 名成员';
     });
-    openModal('批量管理成员', form([field('操作', action), roles, disableNote, confirm], async data => {
+    openModal('批量管理成员', form([field('操作', action), roles, disableNote, deleteNote, confirm], async data => {
       const body = { action: data.get('action'), memberIds };
       if (body.action === 'set_roles') body.roles = data.getAll('roles');
       const result = await api('admin/members/batch', { method: 'POST', body });
@@ -100,10 +107,16 @@ function resetPassword(member) {
 
 export async function members(target, { signal, user }) {
   const creator = user.roles.includes('Creator');
+  const manager = creator || user.roles.includes('Owner');
   const body = node('div', { class: 'stack' });
   let activeWeights;
-  const batch = memberBatch(creator, load);
-  const add = button('新建成员', () => editMember(null, activeWeights, load), 'primary');
+  const batch = manager ? memberBatch(creator, user.id, load) : null;
+  const add = manager ? button('新建成员', () => editMember(null, activeWeights, load), 'primary') : null;
+  const columns = ['成员', '身份', '权重', '状态', '历史评价', '令牌'];
+  if (manager) {
+    columns.unshift('选择');
+    columns.push('操作');
+  }
 
   async function load() {
     const [list, settings] = await Promise.all([
@@ -111,11 +124,11 @@ export async function members(target, { signal, user }) {
     ]);
     if (signal.aborted) return;
     activeWeights = settings?.weights;
-    batch.startPage();
-    body.replaceChildren(table(['选择', '成员', '身份', '权重', '状态', '历史评价', '令牌', '操作'],
+    batch?.startPage();
+    body.replaceChildren(table(columns,
       list.map(member => {
         const actions = node('div', { class: 'actions' });
-        if (member.canManage) {
+        if (manager && member.canManage) {
           const actionPath = 'admin/members/' + member.id;
           actions.append(button('编辑', () => editMember(member, activeWeights, load), 'quiet'),
             button('重置密码', () => resetPassword(member), 'quiet'),
@@ -136,23 +149,37 @@ export async function members(target, { signal, user }) {
                 await load();
                 notify((member.isDisabled ? '成员已启用' : '成员已熔断') + ' · v' + result.version);
               }), member.isDisabled ? 'quiet' : 'danger'));
+          if (member.id !== user.id) {
+            actions.append(button('删除', () => confirmAction(
+              '删除成员', '确认永久删除「' + member.displayName + '」及其评价和对局记录？',
+              async () => {
+                const result = await api(actionPath, { method: 'DELETE' });
+                batch.deselect(member.id);
+                await load();
+                notify('成员已删除 · v' + result.version);
+              }), 'danger'));
+          }
         }
-        return [
-          member.canManage ? batch.checkbox(member.id, member.displayName) : '—',
+        const row = [
           node('div', { class: 'stack-tight' }, node('strong', {}, member.displayName),
             node('span', { class: 'muted small' }, '@' + member.username),
-            member.steamId64 ? node('code', { class: 'steam' }, member.steamId64) : null),
+            member.steamId64 ? steamProfileLink(member.steamId64) : null),
           roleBadges(member.roles), member.weight,
           badge(member.isDisabled ? '已熔断' : '正常', member.isDisabled ? 'red' : 'green'),
-          member.voteCount, member.hasToken ? '已发放' : '未发放', member.canManage ? actions : '—'
+          member.voteCount, member.hasToken ? '已发放' : '未发放'
         ];
+        if (batch) {
+          row.unshift(member.canManage ? batch.checkbox(member.id, member.displayName) : '—');
+          row.push(member.canManage ? actions : '—');
+        }
+        return row;
       }), '暂无成员。'));
-    batch.sync();
+    batch?.sync();
   }
-  target.replaceChildren(heading('成员与身份管理', add), panel(batch.bar, body));
-  add.disabled = true;
+  target.replaceChildren(heading('成员列表', add), panel(batch?.bar, body));
+  if (add) add.disabled = true;
   await load();
-  add.disabled = false;
+  if (add) add.disabled = false;
 }
 
 function previewTable(result) {

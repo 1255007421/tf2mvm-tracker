@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
 using Tf2MvmCloudAdmin;
 
 var app = AppHost.Build(args);
@@ -9,8 +10,10 @@ await app.RunAsync();
 public static class AppHost
 {
     private const string CookieName = "tf2mvm_session";
+    private const int LargeRequestLimit = 5 * 1024 * 1024;
 
-    public static WebApplication Build(string[] args, TimeProvider? clock = null, ISteamOpenIdVerifier? steamVerifier = null)
+    public static WebApplication Build(string[] args, TimeProvider? clock = null, ISteamOpenIdVerifier? steamVerifier = null,
+        ISteamProfileFetcher? steamProfiles = null)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -39,6 +42,18 @@ public static class AppHost
         else
         {
             builder.Services.AddSingleton(steamVerifier);
+        }
+        if (steamProfiles is null)
+        {
+            builder.Services.AddHttpClient<ISteamProfileFetcher, SteamProfileFetcher>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(4);
+                client.MaxResponseContentBufferSize = SteamProfileFetcher.MaxProfileBytes;
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        }
+        else
+        {
+            builder.Services.AddSingleton(steamProfiles);
         }
 
         var app = builder.Build();
@@ -80,6 +95,9 @@ public static class AppHost
         api.MapGet("/client/me", (HttpContext ctx, Store store) => store.ClientMe(Token(ctx)));
         api.MapPost("/client/votes", (HttpContext ctx, Store store, VoteRequest request) =>
             store.ClientVote(Token(ctx), request));
+        api.MapPost("/client/votes/batch", (HttpContext ctx, Store store, ClientVoteBatchRequest request) =>
+            store.ClientVoteBatch(Token(ctx), request))
+            .WithMetadata(new RequestSizeLimitAttribute(LargeRequestLimit));
         api.MapDelete("/client/votes/{id:long}", (HttpContext ctx, Store store, long id) =>
             store.RevokeClientVote(Token(ctx), id));
 
@@ -93,12 +111,13 @@ public static class AppHost
         });
         web.MapGet("/auth/status", (HttpContext ctx, Store store) => store.AuthStatus(Session(ctx)));
         web.MapGet("/auth/steam/start", (HttpContext ctx, Store store, IConfiguration configuration) =>
-            SteamOpenId.Start(ctx, store, configuration["PublicBaseUrl"]));
+            SteamOpenId.Start(ctx, store, Session(ctx), configuration["PublicBaseUrl"]));
         web.MapGet(SteamOpenId.CallbackRoute, async (HttpContext ctx, Store store,
-            ISteamOpenIdVerifier verifier, IConfiguration configuration) =>
+            ISteamOpenIdVerifier verifier, ISteamProfileFetcher profiles, IConfiguration configuration) =>
         {
-            var result = await SteamOpenId.Complete(ctx, store, verifier, configuration["PublicBaseUrl"]);
-            SetSessionCookie(ctx, result);
+            var result = await SteamOpenId.Complete(ctx, store, verifier, profiles, Session(ctx), configuration["PublicBaseUrl"]);
+            if (result is not null)
+                SetSessionCookie(ctx, result);
             return Results.Redirect("/");
         });
         web.MapPost("/auth/setup", (HttpContext ctx, Store store, SetupRequest request) => SignIn(ctx, store.Setup(request)));
@@ -116,6 +135,8 @@ public static class AppHost
             return result;
         });
         web.MapPost("/auth/token", (HttpContext ctx, Store store) => store.RotateOwnToken(Session(ctx)));
+        web.MapPut("/auth/profile", (HttpContext ctx, Store store, ProfileUpdate request) =>
+            store.UpdateProfile(Session(ctx), request));
 
         web.MapGet("/players/candidates", (HttpContext ctx, Store store,
             bool? mine, string? q, string? map, string? mission, int? page) =>
@@ -134,14 +155,20 @@ public static class AppHost
         admin.MapPost("/members", (HttpContext ctx, Store store, MemberRequest request) =>
             store.CreateMember(Session(ctx), request));
         admin.MapPost("/members/batch", (HttpContext ctx, Store store, MemberBatchRequest request) =>
-            store.BatchMembers(Session(ctx), request));
+            store.BatchMembers(Session(ctx), request))
+            .WithMetadata(new RequestSizeLimitAttribute(LargeRequestLimit));
         admin.MapPost("/players/batch", (HttpContext ctx, Store store, PlayerBatchRequest request) =>
-            store.BatchPlayers(Session(ctx), request));
+            store.BatchPlayers(Session(ctx), request))
+            .WithMetadata(new RequestSizeLimitAttribute(LargeRequestLimit));
         admin.MapGet("/export", (HttpContext ctx, Store store, string? format, string? scope) =>
             store.Export(Session(ctx), format, scope));
         admin.MapPost("/import", (HttpContext ctx, Store store, RatingImportRequest request) =>
             store.Import(Session(ctx), request))
-            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(5 * 1024 * 1024));
+            .WithMetadata(new RequestSizeLimitAttribute(LargeRequestLimit));
+        admin.MapDelete("/members/{id:long}", (HttpContext ctx, Store store, long id) =>
+            store.DeleteMember(Session(ctx), id));
+        admin.MapDelete("/members/{id:long}/steam", (HttpContext ctx, Store store, long id) =>
+            store.UnbindMemberSteam(Session(ctx), id));
         admin.MapPut("/members/{id:long}", (HttpContext ctx, Store store, long id, MemberUpdate request) =>
             store.UpdateMember(Session(ctx), id, request));
         admin.MapPut("/members/{id:long}/disabled", (HttpContext ctx, Store store, long id, DisabledRequest request) =>

@@ -19,15 +19,16 @@
 | --- | --- |
 | `GET /api/client/me` | 需要有效成员的 `X-Api-Token`，返回账号身份、角色与 `CanVote` |
 | `POST /api/client/votes` | 需要具备评价身份（非 `Role.None`）的 `X-Api-Token`，直接对 `SteamID64` 提交云端评价 |
+| `POST /api/client/votes/batch` | 需要具备评价身份的 `X-Api-Token`，单次最多批量提交 5000 条云端评价 |
 | `DELETE /api/client/votes/{id}` | 需要具备评价身份（非 `Role.None`）的 `X-Api-Token`，撤销本人评价 |
 | `POST /api/client/sightings` | 兼容旧版对局上报，需要具备评价身份的 `X-Api-Token` |
 | `GET /api/tiers/meta` | 默认公开只读。制作者开启令牌模式后需要 `X-Api-Token`（`Role.None` 只读令牌可用） |
 | `GET /api/tiers/snapshot` | 与 meta 使用同一访问规则 |
 
-### Steam OpenID 登录与批量管理（v2.1.0）
-- **Steam OpenID 2.0 注册/登录**：支持通过 `/api/auth/steam/start` 绑定唯一 `SteamID64`，新注册账号默认 `Role.None`（无评价身份，仅可轮换只读令牌同步分级库）。公网/反代部署时须配置 `PublicBaseUrl`（如 `https://mvm.example.com`）；未配置时仅允许本机环回地址。
-- **批量处理**：制作者 / 运营者可批量授衔、撤衔、禁用/启用成员，以及批量对玩家投票、撤销、清除覆盖分级或清理记录（单次上限 200 条，事务原子执行）。
-- **批量导入导出**：管理员及以上支持导出备份 JSON、快照 JSON 与防公式注入 UTF-8 BOM CSV；运营者及以上支持完整备份还原与外部名单覆盖两种导入模式（均支持事务回滚预览）。
+### Steam OpenID 登录、个人资料与批量管理（v2.1.1）
+- **Steam OpenID 2.0 注册/登录与绑定**：支持通过 `/api/auth/steam/start` 绑定唯一 `SteamID64` 并自动拉取公开 Steam 昵称作为默认显示名；老密码账号可在个人区绑定 Steam（`mode=bind`），所有登录用户支持自行修改显示名与用户名（`PUT /api/auth/profile`）。公网/反代部署时须配置 `PublicBaseUrl`（如 `https://mvm.example.com`）；未配置时仅允许本机环回地址。
+- **成员列表与账号删除**：评价者及以上可只读查看成员列表与已绑定成员的 Steam 主页；制作者 / 运营者支持单条与批量删除成员（同步清理其投票与外键并重算分级、保留审计日志）。
+- **批量处理与导入导出**：批量操作单次上限提升至 **5000 条**（含成员批量授衔/撤衔/禁用/删除、玩家池批量投票/撤销/清覆盖/删除与客户端批量直评）；管理员及以上支持导出备份 JSON、快照 JSON 与防公式注入 UTF-8 BOM CSV；运营者及以上支持完整备份还原与外部名单覆盖两种导入模式（均支持事务回滚预览）。
 
 同步接口使用 camelCase JSON，SteamID64 为整数，分级为 `Red`、`Orange`、`Yellow`、`Green`、`Reliable`。成员、投票人明细和审计信息只能从鉴权后的管理台访问。查看同步快照的人可以看到聚合分级及其对外原因。
 

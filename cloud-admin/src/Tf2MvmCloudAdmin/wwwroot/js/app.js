@@ -1,6 +1,6 @@
 import {
   api, button, byId, closeModal, field, form, input, node, notify, openModal, passwordInput, report,
-  roleBadges, showToken, submit
+  roleBadges, showToken, steamProfileLink, submit
 } from './ui.js';
 import { overview, workbench } from './players.js';
 import { audit, members, weights } from './admin.js';
@@ -127,9 +127,30 @@ async function rotateOwnToken() {
   showToken(result.apiToken);
 }
 
+function editProfile() {
+  const profile = user;
+  openModal('修改个人资料', form([
+    field('显示名', input('displayName', { required: true, maxlength: 80, value: profile.displayName })),
+    field('用户名', input('username', {
+      required: true, minlength: 2, maxlength: 40, autocomplete: 'username', value: profile.username
+    })),
+    submit('保存个人资料')
+  ], async data => {
+    const updated = await api('auth/profile', { method: 'PUT', body: Object.fromEntries(data) });
+    if (user !== profile) return;
+    closeModal();
+    await signedIn(updated);
+    notify('个人资料已更新。');
+  }));
+}
+
 byId('account').addEventListener('click', () => {
   openModal('我的账号', node('div', { class: 'stack' },
     node('div', { class: 'row' }, node('strong', {}, user.displayName), roleBadges(user.roles)),
+    node('div', { class: 'row' },
+      button('修改个人资料', editProfile, 'quiet'),
+      user.steamId64 ? steamProfileLink(user.steamId64, '我的 Steam 主页') :
+        node('a', { class: 'button quiet', href: 'api/auth/steam/start?mode=bind' }, '绑定 Steam 账号')),
     user.roles.length > 0 ? form([
       field('当前密码', passwordInput('currentPassword', 'current-password')),
       field('新密码', passwordInput()), submit('修改密码')

@@ -125,11 +125,16 @@ internal sealed record MemberUpdate(string? DisplayName, Role[]? Roles);
 internal sealed record DisabledRequest(bool? IsDisabled);
 internal sealed record ResetPassword(string? Password);
 internal sealed record ChangePassword(string? CurrentPassword, string? Password);
+internal sealed record ProfileUpdate(string? DisplayName, string? Username);
 internal sealed record SettingsRequest(bool? RequireTokenForSync);
 internal sealed record ReasonRequest(string? Reason);
 internal sealed record VoteRequest(
     [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long SteamId64,
     Direction? Direction, string? Reason, int? ExpiresInDays, string? Nickname, string? Map, string? Mission);
+internal sealed record ClientVoteBatchRequest(IReadOnlyList<ClientVoteInput?>? Items);
+internal sealed record ClientVoteInput(
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long SteamId64,
+    string? Nickname, Direction? Direction, string? Reason, int? ExpiresInDays);
 internal sealed record WeightsRequest(double? CreatorWeight, double? OwnerWeight, double? AdminWeight, double? EvaluatorWeight,
     double? RedThreshold, double? OrangeThreshold, double? YellowThreshold, double? ReliableThreshold)
 {

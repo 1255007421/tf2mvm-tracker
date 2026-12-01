@@ -79,7 +79,7 @@ public sealed partial class CloudHttpTests
         await Expect(owner, PlayerBatchRoute, HttpMethod.Post, HttpStatusCode.BadRequest,
             new { action = "vote", steamIds = new[] { Other, SteamBase }, direction = "Negative" });
         await Expect(owner, PlayerBatchRoute, HttpMethod.Post, HttpStatusCode.BadRequest,
-            new { action = "vote", steamIds = Enumerable.Repeat(Player, 201), direction = "Negative" });
+            new { action = "vote", steamIds = Enumerable.Repeat(Player, 5001), direction = "Negative" });
         Assert.Equal(before, await Meta());
 
         var applied = await Json(owner, PlayerBatchRoute, HttpMethod.Post, vote);

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <Version>2.1.0</Version>
+    <Version>2.1.1</Version>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <ApplicationIcon Condition="Exists('$(MSBuildProjectDirectory)/Assets/app.ico')">Assets/app.ico</ApplicationIcon>
   </PropertyGroup>

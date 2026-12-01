@@ -309,6 +309,142 @@ public sealed class VpkAndCloudSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task CloudVoteBatchSendsOnlyRatingFieldsAndReadsSubmittedCountAndVersion()
+    {
+        using var client = new HttpClient(new StubHandler(async request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/tiers/api/client/votes/batch", request.RequestUri!.AbsolutePath);
+            Assert.Equal(ApiToken, Assert.Single(request.Headers.GetValues("X-Api-Token")));
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("items", Assert.Single(json.RootElement.EnumerateObject()).Name);
+            var items = json.RootElement.GetProperty("items");
+            Assert.Equal(2, items.GetArrayLength());
+            foreach (var item in items.EnumerateArray())
+                Assert.Equal(new[] { "direction", "expiresInDays", "nickname", "reason", "steamId64" },
+                    item.EnumerateObject().Select(property => property.Name).Order());
+            Assert.Equal(Player, items[0].GetProperty("steamId64").GetInt64());
+            Assert.Equal("队友甲", items[0].GetProperty("nickname").GetString());
+            Assert.Equal("挂机", items[0].GetProperty("reason").GetString());
+            Assert.Equal("Negative", items[0].GetProperty("direction").GetString());
+            Assert.Equal(90, items[0].GetProperty("expiresInDays").GetInt32());
+            Assert.Equal(Player + 1, items[1].GetProperty("steamId64").GetInt64());
+            Assert.Equal("Positive", items[1].GetProperty("direction").GetString());
+            Assert.Equal(JsonValueKind.Null, items[1].GetProperty("expiresInDays").ValueKind);
+            return Response("""{"submitted":2,"version":12}""");
+        }));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var result = await service.SubmitCloudVoteBatchAsync(Enabled.CloudServerUrl, ApiToken,
+            [new(Player, "队友甲", CloudVoteDirection.Negative, "挂机", 90),
+                new(Player + 1, "队友乙", CloudVoteDirection.Positive, "配合", null)], CancellationToken.None);
+        Assert.Equal(new CloudBatchVoteResult(2, 12), result);
+    }
+
+    [Fact]
+    public async Task CloudVoteBatchAcceptsExactly5000Votes()
+    {
+        using var client = new HttpClient(new StubHandler(_ => Response("""{"submitted":5000,"version":12}""")));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var votes = Enumerable.Range(0, 5000).Select(offset =>
+            new CloudVoteRequest(Player + offset, "", CloudVoteDirection.Positive, "", null)).ToArray();
+        var result = await service.SubmitCloudVoteBatchAsync(Enabled.CloudServerUrl, ApiToken, votes, CancellationToken.None);
+        Assert.Equal(5000, result.Submitted);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5001)]
+    public async Task CloudVoteBatchRejectsInvalidCountsBeforeSending(int count)
+    {
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var votes = Enumerable.Range(0, count).Select(offset =>
+            new CloudVoteRequest(Player + offset, "", CloudVoteDirection.Positive, "", null)).ToArray();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitCloudVoteBatchAsync(Enabled.CloudServerUrl, ApiToken, votes, CancellationToken.None));
+        Assert.Contains("1 至 5000", error.Message);
+    }
+
+    [Fact]
+    public async Task CloudVoteBatchRejectsDuplicateSteamIdsBeforeSending()
+    {
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitCloudVoteBatchAsync(Enabled.CloudServerUrl, ApiToken,
+                [new(Player, "", CloudVoteDirection.Positive, "", null),
+                    new(Player, "", CloudVoteDirection.Negative, "", 30)], CancellationToken.None));
+        Assert.Contains("重复的 SteamID64", error.Message);
+    }
+
+    [Theory]
+    [InlineData(0L, (int)CloudVoteDirection.Positive, null, "SteamID64")]
+    [InlineData(Player, 99, null, "评价方向")]
+    [InlineData(Player, (int)CloudVoteDirection.Positive, 30, "观察期")]
+    [InlineData(Player, (int)CloudVoteDirection.Negative, 45, "观察期")]
+    public async Task CloudVoteBatchRejectsInvalidVoteBeforeSending(long steamId64, int direction, int? days, string message)
+    {
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SubmitCloudVoteBatchAsync(
+            Enabled.CloudServerUrl, ApiToken, [new(steamId64, "", (CloudVoteDirection)direction, "", days)], CancellationToken.None));
+        Assert.Contains(message, error.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "重新填写令牌")]
+    [InlineData(HttpStatusCode.Forbidden, CloudTierSyncService.NoVotingRole)]
+    public async Task CloudVoteBatchExplainsInvalidTokenOrMissingVotingRole(HttpStatusCode status, string message)
+    {
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(status)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => service.SubmitCloudVoteBatchAsync(
+            Enabled.CloudServerUrl, ApiToken, [new(Player, "", CloudVoteDirection.Positive, "", null)], CancellationToken.None));
+        Assert.Equal(status, error.StatusCode);
+        Assert.Contains(message, error.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"submitted":0,"version":12}""")]
+    [InlineData("""{"submitted":1,"version":-1}""")]
+    public async Task CloudVoteBatchRejectsInvalidResponse(string json)
+    {
+        using var client = new HttpClient(new StubHandler(_ => Response(json)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.SubmitCloudVoteBatchAsync(
+            Enabled.CloudServerUrl, ApiToken, [new(Player, "", CloudVoteDirection.Positive, "", null)], CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    [InlineData(90)]
+    [InlineData(180)]
+    public void LocalRatingsMapToPositiveGreenAndNegativeRedOrangeYellow(int days)
+    {
+        LocalRating[] ratings =
+        [
+            new(Player, "甲", PlayerTier.Red, "红级原因", Sample, Sample),
+            new(Player + 1, "乙", PlayerTier.Orange, "橙级原因", Sample, Sample),
+            new(Player + 2, "丙", PlayerTier.Yellow, "黄级原因", Sample, Sample),
+            new(Player + 3, "丁", PlayerTier.Green, "绿级原因", Sample, Sample),
+            new(Player + 4, "戊", PlayerTier.Reliable, "云端分级", Sample, Sample)
+        ];
+        var votes = CloudTierSyncService.MapLocalRatingsToCloudVotes(ratings, ratings.Select(r => r.Tier).ToHashSet(), days);
+        Assert.Equal(new CloudVoteRequest[]
+        {
+            new(Player, "甲", CloudVoteDirection.Negative, "红级原因", days),
+            new(Player + 1, "乙", CloudVoteDirection.Negative, "橙级原因", days),
+            new(Player + 2, "丙", CloudVoteDirection.Negative, "黄级原因", days),
+            new(Player + 3, "丁", CloudVoteDirection.Positive, "绿级原因", null)
+        }, votes);
+
+        var filtered = CloudTierSyncService.MapLocalRatingsToCloudVotes(ratings, new HashSet<PlayerTier> { PlayerTier.Orange }, days);
+        Assert.Equal(votes[1], Assert.Single(filtered));
+        Assert.Empty(CloudTierSyncService.MapLocalRatingsToCloudVotes(ratings, new HashSet<PlayerTier>(), days));
+    }
+
+    [Fact]
     public async Task MissingCloudAddressOrTokenNeverMakesAnIdentityRequest()
     {
         using var client = new HttpClient(new StubHandler(_ =>

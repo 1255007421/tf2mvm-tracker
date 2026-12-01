@@ -83,6 +83,7 @@ public partial class MainWindow : Window
 
     private async Task InitializeSettingsAsync()
     {
+        _ = RefreshCloudVotingAccessAsync();
         if (!_config.SetupCompleted)
             ShowSetup();
         _detectedSteam = _steam.Detect();

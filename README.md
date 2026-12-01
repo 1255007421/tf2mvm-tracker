@@ -21,7 +21,7 @@
 
 ---
 
-## v2.1.0 核心特性
+## v2.1.1 核心特性
 
 - **仅在 MvM 地图生效**：自动判断当前地图是否为 `mvm_*`，过滤机器人与本人账号，仅记录真人队友。
 - **双通道捕获**：
@@ -108,8 +108,8 @@ src/Tf2MvmTracker/
 ├── Views/                   # 配置向导、队友详情、评价弹窗、预警与云端设置、软件更新与日历样式
 ├── App.xaml                 # 主题样式、分级与难度徽章及全局控件模板
 └── MainWindow.*             # 四视图名录、搜索、排序、分级评价、预警与自动更新调度
-tests/Tf2MvmTracker.Tests/   # 208 项离线单元测试（计数、主题、难度、更新、本地/云端分离评价、预警、VPK、按时间同步与导出）
-cloud-admin/                 # 开源独立云端评价管理平台（.NET 9 Web API + SQLite + 原生 Web 管理台 + 46 项集成测试）
+tests/Tf2MvmTracker.Tests/   # 225 项离线单元测试（计数、主题、难度、更新、本地/云端分离与批量评价、预警、VPK、按时间同步与导出）
+cloud-admin/                 # 开源独立云端评价管理平台（.NET 9 Web API + SQLite + 原生 Web 管理台 + 55 项集成测试）
 docs/CLOUD_ADMIN_GUIDE.md    # 云端评价管理平台自建部署与使用教程（Windows / Linux / Caddy HTTPS）
 ```
 

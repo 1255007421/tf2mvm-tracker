@@ -1,6 +1,6 @@
 import { api, button, closeModal, field, form, input, metric, node, notify, openModal, submit } from './ui.js';
 
-const limit = 200;
+const limit = 5000;
 export const canManagePlayers = user => user.roles.some(role => role === 'Creator' || role === 'Owner');
 
 export function batchSelection(openActions) {
@@ -29,10 +29,14 @@ export function batchSelection(openActions) {
     selected.clear();
     sync();
   }
+  function deselect(id) {
+    selected.delete(id);
+    sync();
+  }
   pageToggle.addEventListener('change', () => {
     const ids = [...visible.keys()];
     if (pageToggle.checked && new Set([...selected, ...ids]).size > limit) {
-      notify('每批最多选择 200 条。', true);
+      notify('每批最多选择 ' + limit + ' 条。', true);
     } else {
       for (const id of ids) {
         if (pageToggle.checked) selected.add(id);
@@ -47,13 +51,13 @@ export function batchSelection(openActions) {
     control.addEventListener('change', () => {
       if (!control.checked) selected.delete(id);
       else if (selected.size < limit) selected.add(id);
-      else notify('每批最多选择 200 条。', true);
+      else notify('每批最多选择 ' + limit + ' 条。', true);
       sync();
     });
     return control;
   }
   sync();
-  return { bar, checkbox, clear, startPage: () => visible.clear(), sync };
+  return { bar, checkbox, clear, deselect, startPage: () => visible.clear(), sync };
 }
 
 export function playerBatch(reload) {

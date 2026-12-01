@@ -345,7 +345,7 @@ public sealed partial class CloudHttpTests : IAsyncLifetime
         "--TF2MVM_INIT_CREATOR_USER=", "--TF2MVM_INIT_CREATOR_PASS=",
         "--Logging:LogLevel:Default", "Warning",
         .. args
-    ], _clock, _steamVerifier);
+    ], _clock, _steamVerifier, _steamProfiles);
 
     private static string FindContentRoot()
     {

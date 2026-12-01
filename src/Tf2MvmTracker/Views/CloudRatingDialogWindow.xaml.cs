@@ -9,7 +9,6 @@ namespace Tf2MvmTracker.Views;
 
 public partial class CloudRatingDialogWindow : Window
 {
-    private sealed record ObservationPeriod(int Days, string Label);
     private readonly TeammateRecord _player;
     private readonly CloudTierSyncService _cloud;
     private readonly string _serverUrl;
@@ -41,7 +40,7 @@ public partial class CloudRatingDialogWindow : Window
             CloudReferenceText.Text = PlayerTierHelper.CloudDetails(reference);
         else
             CloudCard.Visibility = Visibility.Collapsed;
-        ExpiryBox.ItemsSource = new ObservationPeriod[] { new(0, "永久"), new(30, "30 天"), new(90, "90 天"), new(180, "180 天") };
+        ExpiryBox.ItemsSource = CloudObservationPeriod.Choices;
         ExpiryBox.SelectedIndex = 0;
         PositiveRadio.Checked += (_, _) => ExpiryPanel.Visibility = Visibility.Collapsed;
         NegativeRadio.Checked += (_, _) => ExpiryPanel.Visibility = Visibility.Visible;
