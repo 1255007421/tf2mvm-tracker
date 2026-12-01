@@ -14,20 +14,22 @@ public partial class TeammateDetailWindow : Window
 {
     private readonly TeammateRecord _player;
     private readonly StorageService _storage;
-    private readonly Func<Window, TeammateRecord, bool>? _rate;
+    private readonly Func<Window, TeammateRecord, bool> _rateLocal;
+    private readonly Func<Window, TeammateRecord, Task<bool>> _rateCloud;
 
     internal bool PlayerDeleted { get; private set; }
     internal event Action? PlayerChanged;
 
-    internal TeammateDetailWindow(TeammateRecord player, StorageService storage, Func<Window, TeammateRecord, bool>? rate = null)
+    internal TeammateDetailWindow(TeammateRecord player, StorageService storage,
+        Func<Window, TeammateRecord, bool> rateLocal, Func<Window, TeammateRecord, Task<bool>> rateCloud)
     {
         InitializeComponent();
         WindowTheme.Apply(this);
         FitToWorkArea();
         _player = player;
         _storage = storage;
-        _rate = rate;
-        EditRatingButton.Visibility = rate is null ? Visibility.Collapsed : Visibility.Visible;
+        _rateLocal = rateLocal;
+        _rateCloud = rateCloud;
 
         Title = $"队友详情 · {player.Nickname}";
         NicknameText.Text = player.Nickname;
@@ -59,14 +61,28 @@ public partial class TeammateDetailWindow : Window
         RatingReasonText.Visibility = string.IsNullOrWhiteSpace(RatingReasonText.Text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void EditRating(object sender, RoutedEventArgs e)
+    private void EditLocalRating(object sender, RoutedEventArgs e)
     {
-        if (_rate?.Invoke(this, _player) == true)
+        if (_rateLocal(this, _player))
+            RefreshRating("已更新本地评价。");
+    }
+
+    private async void EditCloudRating(object sender, RoutedEventArgs e)
+    {
+        EditCloudRatingButton.IsEnabled = false;
+        try
         {
-            ShowRating(_storage.ReadRatingMap([_player.SteamId64]).GetValueOrDefault(_player.SteamId64));
-            StatusText.Text = "已更新队友评价。";
-            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+            if (await _rateCloud(this, _player) && IsVisible)
+                RefreshRating("已刷新云端分级。");
         }
+        finally { EditCloudRatingButton.IsEnabled = true; }
+    }
+
+    private void RefreshRating(string message)
+    {
+        ShowRating(_storage.ReadRatingMap([_player.SteamId64]).GetValueOrDefault(_player.SteamId64));
+        StatusText.Text = message;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Success");
     }
 
     private void FitToWorkArea()

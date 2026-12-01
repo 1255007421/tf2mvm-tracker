@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -24,8 +23,8 @@ public partial class MainWindow
     private readonly MatchAlertService _riskAlerts = new();
     private readonly AlertSoundPlayer _alertSoundPlayer;
     private readonly CloudTierSyncService _cloudTier;
-    private bool _checkingCloud;
-    private bool _uploadingRatings;
+    private int _cloudChecks;
+    private bool _editingCloudRating;
     private string _cloudStatus = "";
 
     private PlayerTier SelectedTierFilter => TierFilterBox.SelectedValue is PlayerTier value ? value : PlayerTier.None;
@@ -34,13 +33,16 @@ public partial class MainWindow
 
     private void TierFilterChanged(object sender, SelectionChangedEventArgs e) => FriendFilterChanged(sender, e);
 
-    private void RosterMenuClicked(object sender, RoutedEventArgs e)
+    private async void RosterMenuClicked(object sender, RoutedEventArgs e)
     {
         if (e.OriginalSource is not MenuItem item)
             return;
         switch (item.Tag)
         {
             case "Rate": RateTeammate(item, e); break;
+            case "CloudRate" when item.DataContext is TeammateRecord player:
+                await EditCloudRatingAsync(this, player);
+                break;
             case "Web": OpenWeb(item, e); break;
             case "Steam": OpenSteam(item, e); break;
             case "CopyProfile": CopyProfile(item, e); break;
@@ -52,16 +54,15 @@ public partial class MainWindow
     private void RateTeammate(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: TeammateRecord player })
-            EditRating(this, player);
+            EditLocalRating(this, player);
     }
 
-    private bool EditRating(Window owner, TeammateRecord player)
+    private bool EditLocalRating(Window owner, TeammateRecord player)
     {
         try
         {
             var rating = _storage.ReadRatingMap([player.SteamId64]).GetValueOrDefault(player.SteamId64);
-            var editor = new RatingDialogWindow(player with { Rating = rating },
-                CloudTierSyncService.TryNormalizeServerUrl(_config.CloudServerUrl, out _)) { Owner = owner };
+            var editor = new RatingDialogWindow(player with { Rating = rating }) { Owner = owner };
             if (editor.ShowDialog() != true)
                 return false;
             if (editor.ClearRequested)
@@ -71,8 +72,6 @@ public partial class MainWindow
             RefreshPage();
             SetDetail(editor.ClearRequested ? "已清除本地评价。" : "已保存本地评价。", isSuccess: true);
             EvaluateRiskAlerts(_match);
-            if (!editor.ClearRequested && editor.UploadRequested)
-                _ = UploadRatingsAsync(player.SteamId64, confirm: false);
             return true;
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
@@ -80,6 +79,58 @@ public partial class MainWindow
             SetDetail($"无法保存队友评价。{ex.Message}", isWarning: true);
             return false;
         }
+    }
+
+    private async Task<bool> EditCloudRatingAsync(Window owner, TeammateRecord player)
+    {
+        if (_editingCloudRating || _quitting)
+            return false;
+        _editingCloudRating = true;
+        var config = _config;
+        try
+        {
+            var token = ConfigStore.ReadSecret(config.ProtectedCloudApiToken);
+            var identity = await _cloudTier.GetClientMeAsync(config.CloudServerUrl, token, _updateLifetime.Token);
+            if (_quitting || !owner.IsVisible)
+                return false;
+            if (!identity.CanVote)
+            {
+                ShowCloudRatingWarning(owner, CloudTierSyncService.NoVotingRole);
+                return false;
+            }
+
+            var rating = _storage.ReadRatingMap([player.SteamId64]).GetValueOrDefault(player.SteamId64);
+            var editor = new CloudRatingDialogWindow(player with { Rating = rating }, identity, _cloudTier,
+                config.CloudServerUrl, token, _updateLifetime.Token) { Owner = owner };
+            if (editor.ShowDialog() != true)
+                return false;
+
+            var (syncMessage, state) = await CheckCloudAsync(config, manual: true, forceSnapshot: true);
+            if (!_quitting)
+            {
+                var saved = editor.Revoked ? "已撤销云端评价。" : "已提交云端评价。";
+                SetDetail(saved + syncMessage, isWarning: state is null, isSuccess: state is not null);
+                if (state is null && owner != this)
+                    ShowCloudRatingWarning(owner, saved + syncMessage);
+            }
+            return state is not null;
+        }
+        catch (OperationCanceledException) when (_quitting) { return false; }
+        catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
+        {
+            if (!_quitting)
+                ShowCloudRatingWarning(owner, ex is CryptographicException or FormatException
+                    ? "无法读取访问令牌，请在「预警与云端设置」重新填写令牌。" : ex.Message);
+            return false;
+        }
+        finally { _editingCloudRating = false; }
+    }
+
+    private void ShowCloudRatingWarning(Window owner, string message)
+    {
+        SetDetail(message, isWarning: true);
+        if (owner.IsVisible)
+            MessageBox.Show(owner, message, "云端评价", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private void CopySteamId(object sender, RoutedEventArgs e)
@@ -144,7 +195,8 @@ public partial class MainWindow
         {
             var state = _storage.ReadCloudSyncState();
             var dialog = new AlertAndCloudSettingsWindow(_config, state, _alertSoundPlayer,
-                ShowRiskNotification, CheckCloudAsync) { Owner = owner };
+                ShowRiskNotification, config => CheckCloudAsync(config, manual: true), _cloudTier,
+                _updateLifetime.Token) { Owner = owner };
             if (dialog.ShowDialog() != true)
                 return null;
             var updated = dialog.SavedConfig;
@@ -174,15 +226,14 @@ public partial class MainWindow
         await CheckCloudAsync(_config, manual: true);
     }
 
-    private async Task<string> CheckCloudAsync(AppConfig config, bool manual)
+    private async Task<(string Message, CloudSyncState? State)> CheckCloudAsync(AppConfig config,
+        bool manual, bool forceSnapshot = false)
     {
-        if (_checkingCloud)
-            return "正在检查云端分级，请稍候。";
-        _checkingCloud = true;
+        _cloudChecks++;
         CheckCloudButton.IsEnabled = false;
         try
         {
-            var result = await _cloudTier.SyncIfNeededAsync(config, _updateLifetime.Token, manual);
+            var result = await _cloudTier.SyncIfNeededAsync(config, _updateLifetime.Token, manual, forceSnapshot);
             if (!_quitting && result.Status != CloudSyncStatus.Disabled)
             {
                 _cloudStatus = result.StatusText;
@@ -193,79 +244,23 @@ public partial class MainWindow
                 }
                 SetDetail(_cloudStatus, isSuccess: true);
             }
-            return result.StatusText;
+            return (result.StatusText, result.State);
         }
-        catch (OperationCanceledException) when (_quitting) { return ""; }
-        catch (Exception ex) when (IsCloudError(ex))
+        catch (OperationCanceledException) when (_quitting) { return ("", null); }
+        catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
         {
             var message = $"无法检查云端分级。{ex.Message}";
             if (!_quitting)
                 SetDetail(message, isWarning: true);
-            return message;
+            return (message, null);
         }
         finally
         {
-            _checkingCloud = false;
+            _cloudChecks--;
             if (!_quitting)
-                CheckCloudButton.IsEnabled = true;
+                CheckCloudButton.IsEnabled = _cloudChecks == 0;
         }
     }
-
-    private async void UploadRatings(object sender, RoutedEventArgs e) => await UploadRatingsAsync(null, confirm: true);
-
-    private async Task UploadRatingsAsync(long? onlyPlayer, bool confirm)
-    {
-        if (_uploadingRatings || _quitting)
-            return;
-        var config = _config;
-        if (!CloudTierSyncService.TryNormalizeServerUrl(config.CloudServerUrl, out var server))
-        {
-            SetDetail("请先在预警与云端设置中填写云端服务地址。", isWarning: true);
-            ShowAlertSettings(this);
-            return;
-        }
-        var reporter = config.SteamIdOverride ?? _steam.DetectSteamId(_detectedSteam.SteamPath);
-        if (reporter is null || !SteamIdentity.IsIndividualSteamId64(reporter.Value))
-        {
-            SetDetail("请先在配置向导填写有效的本人 SteamID64，再上传对局记录。", isWarning: true);
-            return;
-        }
-        try
-        {
-            var entries = _cloudTier.PrepareSightings(_match, reporter.Value, onlyPlayer);
-            if (entries.Count == 0)
-            {
-                SetDetail("没有对应的真实 MvM 对局记录可供上传。", isWarning: true);
-                return;
-            }
-            if (confirm && MessageBox.Show(this,
-                $"将向 {server!.Authority} 上传 {entries.Count} 条已记录的 MvM 对局观察。内容包括本人 SteamID64、队友昵称及 SteamID64、对局信息和已有的本地评价。",
-                "上传到云端", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
-                return;
-            _uploadingRatings = true;
-            UploadRatingsButton.IsEnabled = false;
-            var token = ConfigStore.ReadSecret(config.ProtectedCloudApiToken);
-            var result = await _cloudTier.UploadSightingsAsync(
-                config.CloudServerUrl, token, reporter.Value, entries, _updateLifetime.Token);
-            if (!_quitting)
-                SetDetail($"云端上报完成 · 接收 {result.Accepted} · 跳过 {result.Skipped}", isSuccess: true);
-        }
-        catch (OperationCanceledException) when (_quitting) { }
-        catch (Exception ex) when (IsCloudError(ex))
-        {
-            if (!_quitting)
-                SetDetail($"无法上传对局记录。{ex.Message}", isWarning: true);
-        }
-        finally
-        {
-            _uploadingRatings = false;
-            if (!_quitting)
-                UploadRatingsButton.IsEnabled = true;
-        }
-    }
-
-    private static bool IsCloudError(Exception ex) => ex is HttpRequestException or TimeoutException or IOException or
-        InvalidDataException or JsonException or SqliteException or InvalidOperationException or CryptographicException or FormatException;
 
     private void EvaluateRiskAlerts(CurrentMatch? match)
     {

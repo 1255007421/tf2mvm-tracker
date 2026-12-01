@@ -9,53 +9,55 @@ internal sealed partial class Store
 
     private const string CandidateSource = """
         FROM players_pool p
-        JOIN sightings s ON s.id = CASE WHEN $mine = 1 THEN (
+        LEFT JOIN sightings s ON s.id = CASE WHEN $mine = 1 THEN (
             SELECT own.id FROM sightings own WHERE own.steam_id = p.steam_id AND own.account_id = $actor
             ORDER BY own.seen_at DESC, own.id DESC LIMIT 1
         ) ELSE p.latest_sighting_id END
-        JOIN accounts a ON a.id = s.account_id
+        LEFT JOIN accounts a ON a.id = s.account_id
         LEFT JOIN aggregates g ON g.steam_id = p.steam_id
         """;
 
-    private const string CandidateFields = """
-        SELECT p.steam_id, s.nickname, s.map, s.mission, s.server_name, s.seen_at, a.display_name,
+    private static readonly string CandidateFields = $"""
+        SELECT p.steam_id, {PlayerNickname}, COALESCE(s.map, ''), COALESCE(s.mission, ''),
+            COALESCE(s.server_name, ''), s.seen_at, COALESCE(a.display_name, ''),
             g.tier, g.reason, g.positive_weight, g.negative_weight, g.vote_count,
             g.distinct_negative_matches, g.concentrated
         """;
 
     private sealed record Candidate(string SteamId64, string Nickname, string Map, string Mission, string ServerName,
-        DateTime SeenAt, string Reporter, Tier? Tier, string Reason, double PositiveWeight, double NegativeWeight,
+        DateTime? SeenAt, string Reporter, Tier? Tier, string Reason, double PositiveWeight, double NegativeWeight,
         int VoteCount, int DistinctNegativeMatches, bool ConcentratedSingleMatch)
     {
         public double NetScore => PositiveWeight - NegativeWeight;
     }
 
     public object Candidates(string? session, bool mine, string? search, string? map, string? mission, int page) =>
-        Authenticated(session, Everyone, (db, actor, now) =>
+        Authenticated(session, Voters, (db, actor, now) =>
         {
             ProcessExpiredVotes(db, now);
-            const string match = """
-                WHERE ($search = '' OR instr(lower(s.nickname), lower($search)) > 0)
+            var match = $"""
+                WHERE ($mine = 0 OR s.id IS NOT NULL)
+                    AND ($search = '' OR instr(lower({PlayerNickname}), lower($search)) > 0)
                     AND ($map = '' OR instr(lower(s.map), lower($map)) > 0)
                     AND ($mission = '' OR instr(lower(s.mission), lower($mission)) > 0)
                 """;
             return Page(db, page, CandidateFields, CandidateSource + " " + match,
-                "s.seen_at DESC, s.id DESC", ReadCandidate,
+                "COALESCE(s.seen_at, p.updated_at) DESC, s.id DESC, p.steam_id", ReadCandidate,
                 ("$actor", actor.Id), ("$mine", mine), ("$search", Input.Text(search, 128)),
                 ("$map", Input.Text(map, 128)), ("$mission", Input.Text(mission, 160)));
         });
 
     public object Overview(string? session, string? tier, string? search, bool concentrated, int page) =>
-        Authenticated(session, Everyone, (db, actor, now) =>
+        Authenticated(session, null, (db, actor, now) =>
         {
             ProcessExpiredVotes(db, now);
             if (!string.IsNullOrEmpty(tier) && !Enum.GetNames<Tier>().Contains(tier))
                 throw new ApiFailure(400, "分级筛选无效。");
 
-            const string match = """
+            var match = $"""
                 WHERE g.steam_id IS NOT NULL AND ($tier = '' OR g.tier = $tier)
                     AND ($concentrated = 0 OR g.concentrated = 1)
-                    AND ($search = '' OR instr(lower(s.nickname), lower($search)) > 0
+                    AND ($search = '' OR instr(lower({PlayerNickname}), lower($search)) > 0
                         OR instr(lower(s.map), lower($search)) > 0 OR instr(lower(g.reason), lower($search)) > 0)
                 """;
             var summarized = db.All("SELECT tier, COUNT(*), SUM(concentrated) FROM aggregates GROUP BY tier",
@@ -76,7 +78,7 @@ internal sealed partial class Store
             };
         });
 
-    public object PlayerDetail(string? session, long steamId, int sightingPage, int votePage) => Authenticated(session, Everyone, (db, actor, now) =>
+    public object PlayerDetail(string? session, long steamId, int sightingPage, int votePage) => Authenticated(session, null, (db, actor, now) =>
     {
         ProcessExpiredVotes(db, now);
         var player = db.One(CandidateFields + " " + CandidateSource + " WHERE p.steam_id = $steam", ReadCandidate,
@@ -86,7 +88,7 @@ internal sealed partial class Store
             reader => reader.GetString(0), ("$steam", steamId));
         const string choiceFields = """
             SELECT v.account_id, a.display_name, a.roles, v.direction, v.reason, v.updated_at, v.expires_at,
-                v.revoked, a.is_disabled, v.sighting_id, v.expired_processed
+                v.revoked, a.is_disabled, v.sighting_id, v.expired_processed, v.map, v.mission
             """;
         const string ballots = "FROM votes v JOIN accounts a ON a.id = v.account_id WHERE v.steam_id = $steam";
         var settings = GetWeights(db);
@@ -119,7 +121,7 @@ internal sealed partial class Store
     {
         var unrated = reader.IsDBNull(7);
         return new Candidate(Input.SteamId(reader.GetInt64(0)), reader.GetString(1), reader.GetString(2),
-            reader.GetString(3), reader.GetString(4), Utc(reader.GetInt64(5)), reader.GetString(6),
+            reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : Utc(reader.GetInt64(5)), reader.GetString(6),
             unrated ? null : Enum.Parse<Tier>(reader.GetString(7)), unrated ? "" : reader.GetString(8),
             unrated ? 0 : reader.GetDouble(9), unrated ? 0 : reader.GetDouble(10), unrated ? 0 : reader.GetInt32(11),
             unrated ? 0 : reader.GetInt32(12), !unrated && reader.GetBoolean(13));
@@ -130,7 +132,7 @@ internal sealed partial class Store
         var roles = (Role)reader.GetInt32(2);
         var expires = reader.IsDBNull(6) ? (long?)null : reader.GetInt64(6);
         var status = reader.GetBoolean(7) ? "Revoked" : reader.GetBoolean(10) || expires <= now ? "Expired" :
-            reader.GetBoolean(8) ? "Disabled" : "Active";
+            reader.GetBoolean(8) ? "Disabled" : (roles & Voters) == 0 ? "Inactive" : "Active";
         var updatedAt = reader.GetInt64(5);
         return new
         {
@@ -138,7 +140,8 @@ internal sealed partial class Store
             Direction = Enum.Parse<Direction>(reader.GetString(3)), Reason = reader.GetString(4),
             UpdatedAt = Utc(updatedAt), ExpiresAt = expires.HasValue ? Utc(expires.Value) : (DateTime?)null,
             ExpiresInDays = expires.HasValue ? (int?)TimeSpan.FromMilliseconds(expires.Value - updatedAt).TotalDays : null,
-            Status = status, Weight = weights.Maximum(roles), SightingId = reader.IsDBNull(9) ? (long?)null : reader.GetInt64(9)
+            Status = status, Weight = weights.Maximum(roles), SightingId = reader.IsDBNull(9) ? (long?)null : reader.GetInt64(9),
+            Map = reader.GetString(11), Mission = reader.GetString(12)
         };
     }
 

@@ -3,6 +3,7 @@ import {
   input, metric, node, notify, openModal, pager, panel, params, passwordInput, roleBadges, roleLabel,
   showToken, submit, table, tierBadge, tierLabel, tierNames
 } from './ui.js';
+import { batchSelection } from './batch.js';
 
 const weightKeys = { Creator: 'creatorWeight', Owner: 'ownerWeight', Admin: 'adminWeight', Evaluator: 'evaluatorWeight' };
 const thresholdKeys = {
@@ -14,9 +15,7 @@ const roleDefaults = { creatorWeight: 3, ownerWeight: 3, adminWeight: 2, evaluat
 function editMember(member, roleWeights, reload) {
   const creator = Boolean(roleWeights);
   const selected = member?.roles ?? ['Evaluator'];
-  const controls = Object.keys(roleLabel).map(role => input('roles', {
-    type: 'checkbox', value: role, checked: selected.includes(role)
-  }));
+  const controls = roleInputs(creator, selected);
   const maximum = node('strong', { class: 'number' });
   function updateWeight() {
     maximum.textContent = Math.max(0, ...controls.filter(control => control.checked)
@@ -31,17 +30,16 @@ function editMember(member, roleWeights, reload) {
       field('用户名', input('username', { required: true, minlength: 2, maxlength: 40, autocomplete: 'off' })),
     field('显示名', input('displayName', { required: true, maxlength: 80, value: member?.displayName ?? '' })),
     member ? null : field('初始密码', passwordInput()),
-    creator ? node('fieldset', {},
+    node('fieldset', {},
       node('legend', {}, '身份'),
       node('div', { class: 'stack-tight' }, controls.map(control =>
         node('label', { class: 'row' }, control, roleLabel[control.value])),
-      node('div', { class: 'row' }, node('span', { class: 'muted' }, '生效最高权重'), maximum))) :
-      node('div', { class: 'row' }, '身份', badge('评价者')),
+      node('p', { class: 'muted small' }, '留空表示无评价身份。'),
+      creator ? node('div', { class: 'row' }, node('span', { class: 'muted' }, '生效最高权重'), maximum) : null)),
     submit(member ? '保存成员' : '创建成员')
   ], async data => {
     const body = Object.fromEntries(data);
-    body.roles = creator ? data.getAll('roles') : ['Evaluator'];
-    if (!body.roles.length) throw new Error('请至少选择一个身份。');
+    body.roles = data.getAll('roles');
     const result = await api(member ? 'admin/members/' + member.id : 'admin/members', {
       method: member ? 'PUT' : 'POST', body
     });
@@ -52,6 +50,41 @@ function editMember(member, roleWeights, reload) {
     }
     await reload();
   }));
+}
+
+function roleInputs(creator, selected = []) {
+  const roles = creator ? Object.keys(roleLabel) : ['Evaluator'];
+  return roles.map(role => input('roles', { type: 'checkbox', value: role, checked: selected.includes(role) }));
+}
+
+function memberBatch(creator, reload) {
+  return batchSelection((memberIds, clear) => {
+    const action = node('select', { name: 'action' },
+      node('option', { value: 'set_roles' }, '授衔或撤衔'),
+      node('option', { value: 'disable' }, '禁用'),
+      node('option', { value: 'enable' }, '启用'));
+    const roles = node('fieldset', {}, node('legend', {}, '设为以下身份'),
+      node('div', { class: 'stack-tight' }, roleInputs(creator).map(control =>
+        node('label', { class: 'row' }, control, roleLabel[control.value])),
+      node('p', { class: 'muted small' }, '留空表示撤销评价身份。')));
+    const disableNote = node('p', { class: 'muted small', hidden: true }, '禁用会吊销已选成员的会话和客户端令牌。');
+    const confirm = submit('应用到 ' + memberIds.length + ' 名成员');
+    action.addEventListener('change', () => {
+      roles.hidden = action.value !== 'set_roles';
+      disableNote.hidden = action.value !== 'disable';
+      confirm.classList.toggle('danger', !disableNote.hidden);
+      confirm.classList.toggle('primary', disableNote.hidden);
+    });
+    openModal('批量管理成员', form([field('操作', action), roles, disableNote, confirm], async data => {
+      const body = { action: data.get('action'), memberIds };
+      if (body.action === 'set_roles') body.roles = data.getAll('roles');
+      const result = await api('admin/members/batch', { method: 'POST', body });
+      closeModal();
+      clear();
+      await reload();
+      notify('已处理 ' + result.changed + ' 名成员 · v' + result.version);
+    }));
+  });
 }
 
 function resetPassword(member) {
@@ -69,6 +102,7 @@ export async function members(target, { signal, user }) {
   const creator = user.roles.includes('Creator');
   const body = node('div', { class: 'stack' });
   let activeWeights;
+  const batch = memberBatch(creator, load);
   const add = button('新建成员', () => editMember(null, activeWeights, load), 'primary');
 
   async function load() {
@@ -77,7 +111,8 @@ export async function members(target, { signal, user }) {
     ]);
     if (signal.aborted) return;
     activeWeights = settings?.weights;
-    body.replaceChildren(table(['成员', '身份', '权重', '状态', '历史评价', '令牌', '操作'],
+    batch.startPage();
+    body.replaceChildren(table(['选择', '成员', '身份', '权重', '状态', '历史评价', '令牌', '操作'],
       list.map(member => {
         const actions = node('div', { class: 'actions' });
         if (member.canManage) {
@@ -103,15 +138,18 @@ export async function members(target, { signal, user }) {
               }), member.isDisabled ? 'quiet' : 'danger'));
         }
         return [
+          member.canManage ? batch.checkbox(member.id, member.displayName) : '—',
           node('div', { class: 'stack-tight' }, node('strong', {}, member.displayName),
-            node('span', { class: 'muted small' }, '@' + member.username)),
+            node('span', { class: 'muted small' }, '@' + member.username),
+            member.steamId64 ? node('code', { class: 'steam' }, member.steamId64) : null),
           roleBadges(member.roles), member.weight,
           badge(member.isDisabled ? '已熔断' : '正常', member.isDisabled ? 'red' : 'green'),
           member.voteCount, member.hasToken ? '已发放' : '未发放', member.canManage ? actions : '—'
         ];
       }), '暂无成员。'));
+    batch.sync();
   }
-  target.replaceChildren(heading('成员与身份管理', add), panel(body));
+  target.replaceChildren(heading('成员与身份管理', add), panel(batch.bar, body));
   add.disabled = true;
   await load();
   add.disabled = false;

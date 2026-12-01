@@ -14,32 +14,77 @@ internal sealed class Database(string filename)
     public void Initialize(long now)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filename))!);
-        using (var connection = new SqliteConnection(_connectionString))
+        // Rebuilding the parent table must not delete or rewrite its child rows.
+        // This unpooled migration connection is the only one that suspends foreign keys.
+        var migrationConnection = new SqliteConnectionStringBuilder(_connectionString)
         {
-            connection.Open();
-            using var command = connection.CreateCommand();
+            ForeignKeys = false,
+            Pooling = false
+        };
+        using var connection = new SqliteConnection(migrationConnection.ToString());
+        connection.Open();
+        using (var command = connection.CreateCommand())
+        {
             command.CommandText = "PRAGMA journal_mode=WAL;";
             command.ExecuteNonQuery();
         }
-        Run(db =>
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var db = new Queries(connection, transaction);
+        db.Execute(Schema);
+        if (!db.All("PRAGMA table_info(accounts)", reader => reader.GetString(1)).Contains("steam_id"))
+            db.Execute("ALTER TABLE accounts ADD COLUMN steam_id INTEGER");
+        db.Execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_steam_id ON accounts(steam_id) WHERE steam_id IS NOT NULL");
+
+        if (!db.All("PRAGMA table_info(players_pool)", reader => reader.GetString(1)).Contains("nickname"))
         {
-            db.Execute(Schema);
-            db.Execute("INSERT OR IGNORE INTO settings (id, updated_at) VALUES (1, $now)", ("$now", now));
-            return true;
-        });
+            db.Execute("CREATE TABLE players_pool_new " + PlayersPoolDefinition);
+            db.Execute("""
+                INSERT INTO players_pool_new (steam_id, nickname, latest_sighting_id, pinned_reason, updated_at)
+                SELECT p.steam_id, COALESCE(s.nickname, ''), p.latest_sighting_id, p.pinned_reason, COALESCE(s.seen_at, 0)
+                FROM players_pool p LEFT JOIN sightings s ON s.id = p.latest_sighting_id;
+                DROP TABLE players_pool;
+                ALTER TABLE players_pool_new RENAME TO players_pool;
+                """);
+            if (db.One("PRAGMA foreign_key_check", _ => true))
+                throw new InvalidOperationException("玩家池迁移后检测到外键违例。");
+        }
+        var voteColumns = db.All("PRAGMA table_info(votes)", reader => reader.GetString(1));
+        if (!voteColumns.Contains("map"))
+            db.Execute("ALTER TABLE votes ADD COLUMN map TEXT NOT NULL DEFAULT ''");
+        if (!voteColumns.Contains("mission"))
+            db.Execute("ALTER TABLE votes ADD COLUMN mission TEXT NOT NULL DEFAULT ''");
+        db.Execute("INSERT OR IGNORE INTO settings (id, updated_at) VALUES (1, $now)", ("$now", now));
+        transaction.Commit();
     }
 
-    public T Run<T>(Func<Queries, T> operation, bool write = true)
+    public T Run<T>(Func<Queries, T> operation, bool write = true, bool commit = true)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var transaction = connection.BeginTransaction(deferred: !write);
         var result = operation(new Queries(connection, transaction));
-        transaction.Commit();
+        if (commit)
+            transaction.Commit();
+        else
+            transaction.Rollback();
         return result;
     }
 
-    private const string Schema = """
+    private const string PlayersPoolDefinition = """
+        (
+          steam_id INTEGER PRIMARY KEY,
+          nickname TEXT NOT NULL DEFAULT '',
+          latest_sighting_id INTEGER REFERENCES sightings(id) ON DELETE SET NULL,
+          pinned_reason TEXT NOT NULL DEFAULT '',
+          override_tier TEXT CHECK(override_tier IS NULL OR override_tier IN ('Red','Orange','Yellow','Green','Reliable')),
+          override_reason TEXT NOT NULL DEFAULT '',
+          override_by INTEGER REFERENCES accounts(id),
+          override_at INTEGER,
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )
+        """;
+
+    private static readonly string Schema = $$"""
         CREATE TABLE IF NOT EXISTS settings (
           id INTEGER PRIMARY KEY CHECK(id = 1),
           version INTEGER NOT NULL DEFAULT 0,
@@ -63,7 +108,12 @@ internal sealed class Database(string filename)
           roles INTEGER NOT NULL,
           is_disabled INTEGER NOT NULL DEFAULT 0,
           token_hash BLOB UNIQUE,
-          initial_token_pending INTEGER NOT NULL DEFAULT 0
+          initial_token_pending INTEGER NOT NULL DEFAULT 0,
+          steam_id INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS openid_states (
+          nonce TEXT PRIMARY KEY,
+          expires_at INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS sessions (
           session_hash BLOB PRIMARY KEY,
@@ -88,11 +138,7 @@ internal sealed class Database(string filename)
         );
         CREATE INDEX IF NOT EXISTS sightings_player ON sightings(steam_id, seen_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS sightings_member ON sightings(account_id, steam_id, seen_at DESC, id DESC);
-        CREATE TABLE IF NOT EXISTS players_pool (
-          steam_id INTEGER PRIMARY KEY,
-          latest_sighting_id INTEGER NOT NULL REFERENCES sightings(id),
-          pinned_reason TEXT NOT NULL DEFAULT ''
-        );
+        CREATE TABLE IF NOT EXISTS players_pool {{PlayersPoolDefinition}};
         CREATE TABLE IF NOT EXISTS votes (
           account_id INTEGER NOT NULL REFERENCES accounts(id),
           steam_id INTEGER NOT NULL REFERENCES players_pool(steam_id),
@@ -103,6 +149,8 @@ internal sealed class Database(string filename)
           revoked INTEGER NOT NULL DEFAULT 0,
           expired_processed INTEGER NOT NULL DEFAULT 0,
           sighting_id INTEGER REFERENCES sightings(id),
+          map TEXT NOT NULL DEFAULT '',
+          mission TEXT NOT NULL DEFAULT '',
           PRIMARY KEY(account_id, steam_id)
         );
         CREATE INDEX IF NOT EXISTS votes_player ON votes(steam_id);

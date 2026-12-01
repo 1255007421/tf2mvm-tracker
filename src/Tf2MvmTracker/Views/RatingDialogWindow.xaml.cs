@@ -10,10 +10,9 @@ public partial class RatingDialogWindow : Window
     private readonly RadioButton[] _choices;
     internal PlayerTier SelectedTier { get; private set; }
     internal bool ClearRequested { get; private set; }
-    internal bool UploadRequested => UploadBox.IsChecked == true;
     internal string Reason => ReasonBox.Text.Trim();
 
-    internal RatingDialogWindow(TeammateRecord player, bool canUpload)
+    internal RatingDialogWindow(TeammateRecord player)
     {
         InitializeComponent();
         WindowTheme.Apply(this);
@@ -29,9 +28,6 @@ public partial class RatingDialogWindow : Window
             option.IsChecked = local is not null && Equals(option.Tag, local.Tier);
         ClearButton.Visibility = local is null ? Visibility.Collapsed : Visibility.Visible;
         ReasonBox.Text = local?.Reason ?? "";
-        UploadBox.IsEnabled = canUpload;
-        if (!canUpload)
-            UploadBox.ToolTip = "请先在预警与云端设置中填写云端服务地址。";
         if (player.Rating?.Cloud is { } cloud)
             CloudCard.DataContext = new CloudReference(cloud.Tier, PlayerTierHelper.ShortLabel(cloud.Tier), PlayerTierHelper.CloudDetails(cloud));
         else

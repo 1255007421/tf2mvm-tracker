@@ -59,8 +59,16 @@ function signedIn(profile) {
   byId('account').hidden = false;
   byId('sign-out').hidden = false;
   byId('identity').replaceChildren(node('strong', {}, user.displayName), roleBadges(user.roles));
+  const readOnly = user.roles.length === 0;
+  const roleNote = byId('role-note');
+  roleNote.hidden = !readOnly;
+  roleNote.replaceChildren(...(readOnly ? [
+    node('span', {}, '当前账号无评价身份（仅支持同步云端分级库）'),
+    button('生成或轮换 API 令牌', rotateOwnToken, 'quiet')
+  ] : []));
   for (const tab of navigation) tab.hidden = !allowed(tab);
-  return selectView(currentView && navigation.some(tab => tab.dataset.view === currentView && allowed(tab)) ? currentView : 'workbench');
+  const preferred = currentView && navigation.some(tab => tab.dataset.view === currentView && allowed(tab));
+  return selectView(preferred ? currentView : readOnly ? 'overview' : 'workbench');
 }
 
 function authForm(setup) {
@@ -86,7 +94,8 @@ function authForm(setup) {
       });
       void signedIn(result.user);
       if (result.apiToken) showToken(result.apiToken);
-    })));
+    }),
+    node('a', { class: 'button', href: 'api/auth/steam/start' }, '使用 Steam 登录 / 注册')));
 }
 
 async function loadAuth() {
@@ -113,10 +122,15 @@ window.addEventListener('session-lost', () => {
     notify('会话已失效，请重新登录。');
   }
 });
+async function rotateOwnToken() {
+  const result = await api('auth/token', { method: 'POST' });
+  showToken(result.apiToken);
+}
+
 byId('account').addEventListener('click', () => {
   openModal('我的账号', node('div', { class: 'stack' },
     node('div', { class: 'row' }, node('strong', {}, user.displayName), roleBadges(user.roles)),
-    form([
+    user.roles.length > 0 ? form([
       field('当前密码', passwordInput('currentPassword', 'current-password')),
       field('新密码', passwordInput()), submit('修改密码')
     ], async data => {
@@ -124,12 +138,9 @@ byId('account').addEventListener('click', () => {
       closeModal();
       authForm(false);
       notify('密码已更新，请重新登录。');
-    }),
-    node('hr', { class: 'rule' }),
+    }) : null,
+    user.roles.length > 0 ? node('hr', { class: 'rule' }) : null,
     node('p', { class: 'muted small' }, '轮换后，旧的客户端令牌立即失效。'),
-    button('轮换我的 API Token', async () => {
-      const result = await api('auth/token', { method: 'POST' });
-      showToken(result.apiToken);
-    })));
+    button('生成或轮换 API 令牌', rotateOwnToken)));
 });
 void loadAuth();

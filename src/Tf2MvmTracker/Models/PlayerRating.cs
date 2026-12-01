@@ -8,7 +8,8 @@ public sealed record LocalRating(long SteamId64, string Nickname, PlayerTier Tie
 public sealed record CloudRating(long SteamId64, string Nickname, PlayerTier Tier, string Reason,
     double PositiveWeight, double NegativeWeight, double NetScore, int VoteCount, DateTimeOffset UpdatedAt);
 
-public sealed record CloudSyncState(long Version, DateTimeOffset? LastSyncedAt, int EntryCount);
+public sealed record CloudSyncState(long Version, DateTimeOffset? LastSyncedAt, int EntryCount,
+    DateTimeOffset? CloudUpdatedAt = null, string? ServerUrl = null, DateTimeOffset? LastCheckedAt = null);
 
 public sealed record PlayerRatingSummary(LocalRating? Local, CloudRating? Cloud)
 {

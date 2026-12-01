@@ -1,0 +1,59 @@
+<Window x:Class="Tf2MvmTracker.Views.CloudRatingDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="云端评价" Width="570" Height="540" MinWidth="460" MinHeight="370"
+        Icon="pack://application:,,,/Tf2MvmTracker;component/Assets/app.ico"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Style="{StaticResource TrackerWindowStyle}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="4" Background="{DynamicResource HazardStripe}"/>
+        <Border DockPanel.Dock="Top" Padding="18,12" Background="{DynamicResource SteelPlate}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
+            <StackPanel>
+                <TextBlock x:Name="NicknameText" FontSize="22" FontFamily="{StaticResource DisplayFont}"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="SteamIdText" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource SteamIdInk}"/>
+                <TextBlock x:Name="AccountText" Margin="0,5,0,0" Foreground="{DynamicResource InkSecondary}"
+                           TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="16,12" Background="{DynamicResource HeaderFill}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
+            <StackPanel>
+                <TextBlock x:Name="FeedbackText" Visibility="Collapsed" Foreground="{DynamicResource Warning}"
+                           Margin="0,0,0,8" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <WrapPanel HorizontalAlignment="Right">
+                    <Button x:Name="RevokeButton" Content="撤销我的云端评价" Click="RevokeVote" Margin="0,0,8,4"
+                            Style="{StaticResource DangerButton}"/>
+                    <Button x:Name="CancelButton" Content="取消" IsCancel="True" Margin="0,0,8,4"/>
+                    <Button x:Name="SubmitButton" Content="提交云端评价" Click="SubmitVote" IsDefault="True"
+                            Style="{StaticResource PrimaryButton}" Margin="0,0,0,4"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="EditorForm" Margin="16,12">
+                <Border x:Name="CloudCard" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="当前云端分级" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock x:Name="CloudReferenceText" Foreground="{DynamicResource InkSecondary}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="评价方向" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                <WrapPanel Margin="0,0,0,8">
+                    <RadioButton x:Name="PositiveRadio" Content="正面" GroupName="CloudDirection" IsChecked="True" Margin="0,0,20,0"/>
+                    <RadioButton x:Name="NegativeRadio" Content="负面" GroupName="CloudDirection"/>
+                </WrapPanel>
+                <StackPanel x:Name="ExpiryPanel" Visibility="Collapsed">
+                    <Label Content="负面观察期" Target="{Binding ElementName=ExpiryBox}"
+                           Foreground="{DynamicResource Ink}" Padding="0,4,0,6"/>
+                    <ComboBox x:Name="ExpiryBox" DisplayMemberPath="Label" SelectedValuePath="Days"
+                              HorizontalAlignment="Left" MinWidth="135" Margin="0,0,0,8"/>
+                </StackPanel>
+                <Label Content="评价原因" Target="{Binding ElementName=ReasonBox}" Foreground="{DynamicResource Ink}"
+                       FontWeight="SemiBold" Padding="0,4,0,6"/>
+                <TextBox x:Name="ReasonBox" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                         VerticalScrollBarVisibility="Auto" MinHeight="84" MaxHeight="150" MaxLength="1000" Padding="9,7"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

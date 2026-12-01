@@ -133,6 +133,11 @@ code { overflow-wrap: anywhere; }
 .segment .button { flex: 1 1 auto; }
 .segment .button[aria-pressed="true"], .choice:has(input:checked) { color: var(--amber); background: var(--amber-bg); border-color: var(--amber-border); }
 .card-list { display: grid; gap: .5rem; }
+.selectable-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; align-items: center; }
+.selectable-card > input, td > input[type="checkbox"] { width: 1.1rem; height: 1.1rem; }
+.batch-bar { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--deep); }
+.batch-bar .actions { margin-left: auto; }
+.readonly-note { margin-bottom: 1rem; justify-content: space-between; }
 .player-card {
   color: var(--ink); background: var(--raised); border: 1px solid var(--border); border-radius: .4rem;
   width: 100%; padding: .8rem; display: grid; gap: .34rem; text-align: left; min-width: 0;

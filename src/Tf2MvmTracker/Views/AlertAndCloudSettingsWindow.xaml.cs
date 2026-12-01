@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,16 +14,21 @@ public partial class AlertAndCloudSettingsWindow : Window
     private readonly AppConfig _current;
     private readonly AlertSoundPlayer _sounds;
     private readonly Action<RiskNotification> _notify;
-    private readonly Func<AppConfig, bool, Task<string>> _sync;
+    private readonly Func<AppConfig, Task<(string Message, CloudSyncState? State)>> _sync;
+    private readonly CloudTierSyncService _cloud;
+    private readonly CancellationToken _lifetime;
     internal AppConfig SavedConfig { get; private set; }
 
     internal AlertAndCloudSettingsWindow(AppConfig current, CloudSyncState state, AlertSoundPlayer sounds,
-        Action<RiskNotification> notify, Func<AppConfig, bool, Task<string>> sync)
+        Action<RiskNotification> notify, Func<AppConfig, Task<(string Message, CloudSyncState? State)>> sync,
+        CloudTierSyncService cloud, CancellationToken lifetime)
     {
         _current = SavedConfig = current;
         _sounds = sounds;
         _notify = notify;
         _sync = sync;
+        _cloud = cloud;
+        _lifetime = lifetime;
         InitializeComponent();
         WindowTheme.Apply(this);
         var workArea = SystemParameters.WorkArea;
@@ -43,9 +50,20 @@ public partial class AlertAndCloudSettingsWindow : Window
         var available = AlertSoundPlayer.HasVpk(current.TfPath);
         VpkStatusText.Text = available ? "已找到 TF2 音效包" : "TF2 音效包不可用时播放合成音";
         VpkStatusText.SetResourceReference(TextBlock.ForegroundProperty, available ? "Success" : "Muted");
-        CloudStatusText.Text = state.LastSyncedAt is { } synced ?
-            $"本地分级库 v{state.Version} · {state.EntryCount} 条 · 最近同步 {synced.LocalDateTime:yyyy-MM-dd HH:mm}" :
-            "本地尚无云端分级快照。";
+        ShowCloudState(state);
+        CloudUrlBox.TextChanged += (_, _) => IdentityStatusText.Text = "";
+        TokenBox.PasswordChanged += (_, _) => IdentityStatusText.Text = "";
+    }
+
+    private void ShowCloudState(CloudSyncState state)
+    {
+        static string DisplayTime(DateTimeOffset? time) => time is { } timestamp
+            ? timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") : "暂无记录";
+        var cached = state.LastSyncedAt is null
+            ? "本地尚无云端分级快照。"
+            : $"本地快照 v{state.Version} · {state.EntryCount} 条";
+        CloudStatusText.Text = $"{cached}\n云端快照更新时间 {DisplayTime(state.CloudUpdatedAt)}\n" +
+            $"本地上次成功检查 {DisplayTime(state.LastCheckedAt ?? state.LastSyncedAt)}";
     }
 
     private void AssignTemplates(AppConfig config)
@@ -109,17 +127,74 @@ public partial class AlertAndCloudSettingsWindow : Window
             Feedback("请填写有效的 HTTP 或 HTTPS 云端服务地址。", warning: true);
             return;
         }
-        CheckCloudButton.IsEnabled = CloudUrlBox.IsEnabled = SaveButton.IsEnabled = false;
-        CloudStatusText.Text = "正在检查云端分级…";
+        var token = TokenBox.Password.Trim();
+        if (token.Any(char.IsControl))
+        {
+            Feedback("访问令牌不能包含控制字符。", warning: true);
+            return;
+        }
+        SetCloudBusy(true);
+        Feedback("正在检查云端分级…");
         try
         {
-            var token = TokenBox.Password.Trim();
-            var preview = ReadControls();
-            if (!token.Any(char.IsControl))
-                preview = preview with { ProtectedCloudApiToken = ConfigStore.ProtectSecret(token) };
-            CloudStatusText.Text = await _sync(preview, true);
+            var preview = ReadControls() with { ProtectedCloudApiToken = ConfigStore.ProtectSecret(token) };
+            var (message, state) = await _sync(preview);
+            if (state is not null)
+                ShowCloudState(state);
+            Feedback(message, warning: state is null);
         }
-        finally { CheckCloudButton.IsEnabled = CloudUrlBox.IsEnabled = SaveButton.IsEnabled = true; }
+        catch (CryptographicException)
+        {
+            Feedback("无法加密访问令牌。", warning: true);
+        }
+        finally { SetCloudBusy(false); }
+    }
+
+    private async void VerifyToken(object sender, RoutedEventArgs e)
+    {
+        SetCloudBusy(true);
+        IdentityStatusText.Text = "正在验证令牌…";
+        IdentityStatusText.SetResourceReference(TextBlock.ForegroundProperty, "InkSecondary");
+        try
+        {
+            var identity = await _cloud.GetClientMeAsync(CloudUrlBox.Text, TokenBox.Password, _lifetime);
+            var roles = identity.Roles.Count == 0 ? "无评价身份" : string.Join("、", identity.Roles.Select(RoleName));
+            var access = identity.CanVote ? "可以提交云端评价。" : CloudTierSyncService.NoVotingRole;
+            IdentityStatusText.Text = $"{identity.DisplayName}（{identity.Username}） · {roles}\n{access}";
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (CloudTierSyncService.IsCloudError(ex))
+        {
+            IdentityStatusText.Text = ex.Message;
+            IdentityStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        }
+        finally { SetCloudBusy(false); }
+    }
+
+    private static string RoleName(string role) => role switch
+    {
+        "Creator" => "制作者", "Owner" => "服主", "Admin" => "管理员", "Evaluator" => "评价者", _ => role
+    };
+
+    private void OpenCloudWebsite(object sender, RoutedEventArgs e)
+    {
+        if (!CloudTierSyncService.TryNormalizeServerUrl(CloudUrlBox.Text, out var address))
+        {
+            Feedback("请填写有效的 HTTP 或 HTTPS 云端服务地址。", warning: true);
+            CloudUrlBox.Focus();
+            return;
+        }
+        try { using var process = Process.Start(new ProcessStartInfo(address!.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            Feedback($"无法打开云端网页。{ex.Message}", warning: true);
+        }
+    }
+
+    private void SetCloudBusy(bool busy)
+    {
+        CheckCloudButton.IsEnabled = VerifyTokenButton.IsEnabled = CloudUrlBox.IsEnabled =
+            TokenBox.IsEnabled = SaveButton.IsEnabled = !busy;
     }
 
     private void SaveSettings(object sender, RoutedEventArgs e)

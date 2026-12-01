@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Tf2MvmCloudAdmin;
 
 [Flags]
-public enum Role { Creator = 1, Owner = 2, Admin = 4, Evaluator = 8 }
+public enum Role { None = 0, Creator = 1, Owner = 2, Admin = 4, Evaluator = 8 }
 public enum Tier { Red, Orange, Yellow, Green, Reliable }
 public enum Direction { Positive, Negative }
 
@@ -37,9 +37,9 @@ public static class Roles
 
     public static Role Parse(Role[]? roles)
     {
-        if (roles is not { Length: > 0 } || roles.Any(role => !Enum.IsDefined(role)))
-            throw new ApiFailure(400, "请选择至少一个有效身份。");
-        return roles.Aggregate((left, right) => left | right);
+        if (roles is null || roles.Any(role => !Enum.IsDefined(role)))
+            throw new ApiFailure(400, "请选择有效身份，或传入空数组表示无评价身份。");
+        return roles.Aggregate(Role.None, (left, right) => left | right);
     }
 }
 
@@ -129,7 +129,7 @@ internal sealed record SettingsRequest(bool? RequireTokenForSync);
 internal sealed record ReasonRequest(string? Reason);
 internal sealed record VoteRequest(
     [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long SteamId64,
-    Direction? Direction, string? Reason, int? ExpiresInDays);
+    Direction? Direction, string? Reason, int? ExpiresInDays, string? Nickname, string? Map, string? Mission);
 internal sealed record WeightsRequest(double? CreatorWeight, double? OwnerWeight, double? AdminWeight, double? EvaluatorWeight,
     double? RedThreshold, double? OrangeThreshold, double? YellowThreshold, double? ReliableThreshold)
 {

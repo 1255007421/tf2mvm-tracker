@@ -63,7 +63,8 @@
                          DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
                          Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource BorderStrong}"
                          Foreground="{DynamicResource Ink}" BorderThickness="1" Padding="4">
-                <MenuItem Header="评价此队友" Tag="Rate" Style="{StaticResource RosterMenuItem}"/>
+                <MenuItem Header="本地评价" Tag="Rate" Style="{StaticResource RosterMenuItem}"/>
+                <MenuItem Header="云端评价" Tag="CloudRate" Style="{StaticResource RosterMenuItem}"/>
                 <MenuItem Header="打开网页主页" Tag="Web" Style="{StaticResource RosterMenuItem}"/>
                 <MenuItem Header="在 Steam 打开" Tag="Steam" Style="{StaticResource RosterMenuItem}"/>
                 <MenuItem Header="复制 Steam 主页链接" Tag="CopyProfile" Style="{StaticResource RosterMenuItem}"/>
@@ -175,7 +176,6 @@
                                   VerticalAlignment="Center" Checked="FriendFilterChanged" Unchecked="FriendFilterChanged"/>
                         <Button Content="导出评价" Click="ExportRatings" Margin="0,0,5,4"/>
                         <Button Content="导入评价" Click="ImportRatings" Margin="0,0,5,4"/>
-                        <Button x:Name="UploadRatingsButton" Content="上传到云端" Click="UploadRatings" Margin="0,0,5,4"/>
                         <Button x:Name="CheckCloudButton" Content="检查云端分级" Click="CheckCloudTiers" Margin="0,0,5,4"/>
                         <Button Content="预警与云端设置" Click="OpenAlertSettings" Margin="0,0,0,4"/>
                     </WrapPanel>
@@ -371,7 +371,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="队友操作" CanUserSort="False" Width="232" MinWidth="228">
+                            <DataGridTemplateColumn Header="队友操作" CanUserSort="False" Width="248" MinWidth="244">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -381,7 +381,7 @@
                                             <Button Content="Steam" Click="OpenSteam" Margin="0,0,5,0"
                                                     Style="{StaticResource RowBluActionButton}"
                                                     ToolTip="在 Steam 客户端中打开主页"/>
-                                            <Button Content="评价" Click="RateTeammate" Margin="0,0,5,0"
+                                            <Button Content="本地评价" Click="RateTeammate" Margin="0,0,5,0"
                                                     Style="{StaticResource RowActionButton}"
                                                     ToolTip="编辑本地评价"/>
                                             <Button Content="更多" Click="OpenMore"

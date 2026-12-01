@@ -1,7 +1,7 @@
 export const byId = id => document.getElementById(id);
 export const roleLabel = { Creator: '制作者', Owner: '服主', Admin: '管理员', Evaluator: '评价者' };
 export const tierLabel = { Red: '红', Orange: '橙', Yellow: '黄', Green: '绿', Reliable: '★ 可靠' };
-export const statusLabel = { Active: '有效', Expired: '已过期', Revoked: '已撤销', Disabled: '已熔断' };
+export const statusLabel = { Active: '有效', Expired: '已过期', Revoked: '已撤销', Disabled: '已熔断', Inactive: '无评价身份' };
 export const directionLabel = { Positive: '正面', Negative: '负面' };
 export const tierNames = Object.keys(tierLabel);
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
@@ -114,7 +114,8 @@ export const metric = (label, value, style = '') =>
   node('div', { class: 'metric ' + style }, node('span', {}, label), node('strong', { class: 'number' }, value));
 export const badge = (label, style = '') => node('span', { class: 'badge ' + style }, label);
 export const tierBadge = tier => tier ? badge(tierLabel[tier], tier.toLowerCase()) : badge('未定级');
-export const roleBadges = roles => node('span', { class: 'badges' }, roles.map(role => badge(roleLabel[role])));
+export const roleBadges = roles => node('span', { class: 'badges' }, roles.length
+  ? roles.map(role => badge(roleLabel[role])) : badge('无身份'));
 export const flag = () => badge('⚠ 同局集中评价 · 建议复核', 'flag');
 export const empty = message => node('div', { class: 'empty' }, message);
 export const heading = (title, action) => node('div', { class: 'page-heading' }, node('h1', {}, title), action);

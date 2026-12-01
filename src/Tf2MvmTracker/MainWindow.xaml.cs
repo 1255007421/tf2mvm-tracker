@@ -271,7 +271,7 @@ public partial class MainWindow : Window
     {
         if (sender is not FrameworkElement { DataContext: TeammateRecord player })
             return;
-        var detail = new TeammateDetailWindow(player, _storage, EditRating) { Owner = this };
+        var detail = new TeammateDetailWindow(player, _storage, EditLocalRating, EditCloudRatingAsync) { Owner = this };
         detail.PlayerChanged += RefreshPage;
         detail.ShowDialog();
         if (detail.PlayerDeleted)

@@ -86,16 +86,17 @@ sudo mkdir -p /opt/tf2mvm-cloud-admin /var/lib/tf2mvm
 
 # 解压已下载或上传的 .tar.gz 包
 sudo rm -rf /opt/tf2mvm-cloud-admin/*
-sudo tar -xzf ~/tf2mvm-cloud-admin-v2.0.0-linux-arm64.tar.gz -C /opt/tf2mvm-cloud-admin/
+sudo tar -xzf ~/tf2mvm-cloud-admin-v2.1.0-linux-arm64.tar.gz -C /opt/tf2mvm-cloud-admin/
 sudo chown -R tf2mvm:tf2mvm /opt/tf2mvm-cloud-admin /var/lib/tf2mvm
 ```
 
 ### 3. 配置 `systemd` 后台常驻与防抢注初始化
-首次启动前写入临时环境变量初始化制作者账号（防止公网刚上线时被陌生人抢注）：
+首次启动前写入环境变量初始化制作者账号（防止公网刚上线时被陌生人抢注），同时配置 `PublicBaseUrl` 以启用公网 Steam OpenID 登录注册：
 ```bash
 sudo tee /etc/tf2mvm-cloud-admin.env >/dev/null <<'EOF'
 TF2MVM_INIT_CREATOR_USER=你的制作者用户名
 TF2MVM_INIT_CREATOR_PASS=至少8位强密码
+PublicBaseUrl=https://mvm.你的域名.com
 EOF
 sudo chmod 600 /etc/tf2mvm-cloud-admin.env
 sudo chown tf2mvm:tf2mvm /etc/tf2mvm-cloud-admin.env

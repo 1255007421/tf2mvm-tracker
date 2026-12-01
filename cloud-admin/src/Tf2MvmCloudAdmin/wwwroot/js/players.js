@@ -3,6 +3,7 @@ import {
   heading, input, metric, node, notify, pager, panel, params, report, roleBadges, statusLabel, submit,
   table, tierBadge, tierLabel, tierNames
 } from './ui.js';
+import { canManagePlayers, playerBatch, transferActions } from './batch.js';
 
 const quickReasons = {
   Positive: ['主动沟通', '配合队伍', '熟悉任务机制', '及时支援', '稳定完成任务'],
@@ -98,7 +99,7 @@ function voteEditor(detail, update) {
   });
 }
 
-export async function workbench(target, { signal }) {
+export async function workbench(target, { signal, user }) {
   const search = input('nickname', { type: 'search', maxlength: 128 });
   const map = input('map', { type: 'search', maxlength: 128 });
   const mission = input('mission', { type: 'search', maxlength: 160 });
@@ -114,6 +115,13 @@ export async function workbench(target, { signal }) {
   let listRequest = 0;
   let cached;
 
+  async function reloadAfterBatch() {
+    selected = undefined;
+    detailRequest++;
+    selectedPanel.replaceChildren(empty('从候选玩家池选择一名玩家。'));
+    await loadList();
+  }
+  const batch = canManagePlayers(user) ? playerBatch(reloadAfterBatch) : null;
   const mineButton = button('我最近遇过的队友', () => changeScope(true));
   const allButton = button('全部候选玩家', () => changeScope(false));
   function changeScope(value) {
@@ -139,9 +147,15 @@ export async function workbench(target, { signal }) {
     })] : []));
   }
   function drawCards(result) {
-    list.replaceChildren(...(result.items.length ? result.items.map(player => card(player, choose, selected === player.steamId64))
+    batch?.startPage();
+    list.replaceChildren(...(result.items.length ? result.items.map(player => {
+      const playerCard = card(player, choose, selected === player.steamId64);
+      return batch ? node('div', { class: 'selectable-card' },
+        batch.checkbox(player.steamId64, player.nickname || player.steamId64), playerCard) : playerCard;
+    })
       : [empty(mine ? '暂无符合条件的同玩记录。你也可以查看全部候选玩家。'
-        : '暂无符合条件的候选玩家。候选玩家由客户端上报对局后加入。')]));
+        : '暂无符合条件的候选玩家。')]));
+    batch?.sync();
   }
   async function choose(steamId) {
     const request = ++detailRequest;
@@ -173,11 +187,11 @@ export async function workbench(target, { signal }) {
     loadList().catch(report);
   });
   for (const control of [search, map, mission]) control.addEventListener('input', applyFilters);
-  target.replaceChildren(heading('评价工作台'), node('div', { class: 'split' },
-    panel(node('div', { class: 'panel-header' }, node('h2', {}, '真实对局候选玩家池'), totalCount),
+  target.replaceChildren(heading('评价工作台', transferActions(user, reloadAfterBatch)), node('div', { class: 'split' },
+    panel(node('div', { class: 'panel-header' }, node('h2', {}, '候选玩家池'), totalCount),
       node('div', { class: 'segment' }, mineButton, allButton),
       node('div', { class: 'filters' }, field('昵称', search), field('地图', map), field('任务', mission)),
-      list, pagerHost),
+      batch?.bar, list, pagerHost),
     node('section', { class: 'panel panel-accent stack' }, panelTitle, selectedPanel)));
   await changeScope(true);
 }
@@ -190,7 +204,8 @@ export async function overview(target, { signal, user }) {
   let currentFilter = '';
   let page = 1;
   let revision = 0;
-  const canPin = user.roles.some(role => role === 'Creator' || role === 'Owner');
+  const canPin = canManagePlayers(user);
+  const batch = canPin ? playerBatch(load) : null;
 
   async function load() {
     const request = ++revision;
@@ -203,8 +218,12 @@ export async function overview(target, { signal, user }) {
     kpis.replaceChildren(metric('云端版本', 'v' + result.version),
       ...tierNames.map(tier => metric(tierLabel[tier], result.counts[tier], tier.toLowerCase())),
       metric('待复核', result.concentratedCount, 'yellow'));
-    results.replaceChildren(node('div', { class: 'stack' }, table(['玩家', '分级', '最近地图 / 任务', '对外原因', '评价'],
+    batch?.startPage();
+    const columns = ['玩家', '分级', '最近地图 / 任务', '对外原因', '评价'];
+    if (batch) columns.unshift('选择');
+    results.replaceChildren(node('div', { class: 'stack' }, table(columns,
       result.players.items.map(player => [
+        ...(batch ? [batch.checkbox(player.steamId64, player.nickname || player.steamId64)] : []),
         node('div', { class: 'stack-tight' },
           button(player.nickname || '未知昵称', () => detailDrawer(player.steamId64, canPin, load), '', { class: 'link-button' }),
           node('code', { class: 'steam' }, player.steamId64)),
@@ -213,6 +232,7 @@ export async function overview(target, { signal, user }) {
         player.reason || '—', player.voteCount
       ]), '没有符合条件的分级记录。'),
       result.players.total > result.players.pageSize ? pager(result.players, next => { page = next; return load(); }) : null));
+    batch?.sync();
   }
 
   const chips = [['', '全部'], ...tierNames.map(tier => [tier, tierLabel[tier]]), ['review', '⚠ 同局集中待复核']];
@@ -225,8 +245,8 @@ export async function overview(target, { signal, user }) {
     return load();
   }, '', { class: 'chip', 'aria-pressed': String(key === '') })));
   search.addEventListener('input', debounce(() => { if (!signal.aborted) { page = 1; load().catch(report); } }));
-  target.replaceChildren(heading('玩家分级总览'), node('div', { class: 'stack' },
-    kpis, panel(filters, field('搜索', search), results)));
+  target.replaceChildren(heading('玩家分级总览', transferActions(user, load)), node('div', { class: 'stack' },
+    kpis, panel(filters, field('搜索', search), batch?.bar, results)));
   await load();
 }
 

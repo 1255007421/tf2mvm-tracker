@@ -29,7 +29,7 @@
     <div id="workspace" class="workspace" hidden>
       <aside class="sidebar">
         <nav id="navigation" aria-label="管理台导航">
-          <button type="button" data-view="workbench">评价工作台</button>
+          <button type="button" data-view="workbench" data-role="Creator Owner Admin Evaluator">评价工作台</button>
           <button type="button" data-view="overview">玩家分级总览</button>
           <button type="button" data-view="members" data-role="Creator Owner">成员与身份管理</button>
           <button type="button" data-view="weights" data-role="Creator">权重与发布台</button>
@@ -37,7 +37,10 @@
         </nav>
         <div id="identity" class="identity"></div>
       </aside>
-      <div id="view" class="page"></div>
+      <div class="page">
+        <div id="role-note" class="panel readonly-note row" hidden></div>
+        <div id="view"></div>
+      </div>
     </div>
   </main>
   <dialog id="modal" aria-labelledby="modal-title">

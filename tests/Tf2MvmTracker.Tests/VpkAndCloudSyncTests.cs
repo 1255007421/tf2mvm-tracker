@@ -9,10 +9,8 @@ namespace Tf2MvmTracker.Tests;
 
 public sealed class VpkAndCloudSyncTests : IDisposable
 {
-    private const long Own = SteamIdentity.BaseId + 10;
     private const long Player = SteamIdentity.BaseId + 11;
-    private const long RatedOnly = SteamIdentity.BaseId + 12;
-    private const long LiveOnly = SteamIdentity.BaseId + 13;
+    private const string ApiToken = "offline-fixture-token";
     private static readonly DateTimeOffset Sample = new(2026, 11, 30, 8, 0, 0, TimeSpan.Zero);
     private static readonly AppConfig Enabled = new() { EnableCloudTierSync = true, CloudServerUrl = "https://tracker.example.test/tiers/" };
     private readonly string _directory = Directory.CreateTempSubdirectory("tf2-mvm-vpk-cloud-").FullName;
@@ -102,41 +100,47 @@ public sealed class VpkAndCloudSyncTests : IDisposable
         using var client = new HttpClient(new StubHandler(request =>
         {
             requests++;
-            Assert.EndsWith("/api/tiers/meta", request.RequestUri!.AbsolutePath);
-            return Response(Meta(0, 0));
+            return IsMeta(request) ? Response(Meta(0, 0)) : Response(Snapshot(0, "Red", empty: true));
         }));
         var result = await new CloudTierSyncService(store, client).SyncIfNeededAsync(
             Enabled with { EnableCloudTierSync = false }, CancellationToken.None, manual: true);
-        Assert.Equal(CloudSyncStatus.Current, result.Status);
-        Assert.Equal(1, requests);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal(Sample, result.State.CloudUpdatedAt);
+        Assert.Equal(Enabled.CloudServerUrl, result.State.ServerUrl);
+        Assert.Equal(2, requests);
     }
 
     [Theory]
-    [InlineData(11)]
-    [InlineData(12)]
-    public async Task SameOrOlderRemoteVersionReportsCurrentWithoutDownloading(long serverVersion)
+    [InlineData(1)]
+    [InlineData(13)]
+    public async Task SameServerAndCloudTimestampReportsCurrentRegardlessOfVersion(long serverVersion)
     {
         var store = OpenStore();
-        store.ReplaceCloudRatings(12, Sample, []);
+        var synced = Sample.AddDays(1);
+        var checkedAt = synced.AddHours(1);
+        store.ApplyCloudSnapshot(12, Sample, synced, Enabled.CloudServerUrl, [CachedPlayer()]);
         using var client = new HttpClient(new StubHandler(request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("/tiers/api/tiers/meta", request.RequestUri!.AbsolutePath);
-            return Response(Meta(serverVersion, 0));
+            return Response(Meta(serverVersion, 1));
         }));
-        var result = await new CloudTierSyncService(store, client).SyncIfNeededAsync(Enabled, CancellationToken.None);
+        var equivalentUrl = Enabled with { CloudServerUrl = Enabled.CloudServerUrl.TrimEnd('/') };
+        var result = await new CloudTierSyncService(store, client, new FixedClock(checkedAt))
+            .SyncIfNeededAsync(equivalentUrl, CancellationToken.None);
         Assert.Equal(CloudSyncStatus.Current, result.Status);
         Assert.Equal("云端分级库已是最新版本（v12）", result.StatusText);
+        Assert.Equal(new CloudSyncState(12, synced, 1, Sample, Enabled.CloudServerUrl, checkedAt), result.State);
+        Assert.Equal("original", Assert.Single(store.ReadCloudRatings()).Nickname);
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(12)]
-    public async Task DownloadsAndStoresAFullSnapshotWhenVersionAdvancesOrInitialZeroHasRows(long serverVersion)
+    public async Task DownloadsSnapshotWhenCacheLacksCloudTimestampAndServerUrl(long serverVersion)
     {
         var store = OpenStore();
-        if (serverVersion > 0)
-            store.ReplaceCloudRatings(serverVersion - 1, Sample, []);
+        store.ReplaceCloudRatings(12, Sample, [CachedPlayer()]);
         var calls = new List<string>();
         using var client = new HttpClient(new StubHandler(request =>
         {
@@ -155,13 +159,102 @@ public sealed class VpkAndCloudSyncTests : IDisposable
         Assert.Equal(Player, cached.SteamId64);
         Assert.Equal(2.5, cached.PositiveWeight);
         Assert.Equal(Sample, cached.UpdatedAt);
+        Assert.Equal(Sample, result.State.CloudUpdatedAt);
+        Assert.Equal(Enabled.CloudServerUrl, result.State.ServerUrl);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public async Task RebuildOrRestoreWithLowerVersionAndDifferentTimestampReplacesCache(int timeDelta)
+    {
+        var store = OpenStore();
+        store.ApplyCloudSnapshot(10, Sample, Sample.AddHours(1), Enabled.CloudServerUrl, [CachedPlayer()]);
+        var remoteTime = Sample.AddDays(timeDelta);
+        using var client = new HttpClient(new StubHandler(request =>
+            IsMeta(request) ? Response(Meta(1, 1, remoteTime)) : Response(Snapshot(1, "Red", remoteTime))));
+        var localNow = Sample.AddDays(2);
+        var result = await new CloudTierSyncService(store, client, new FixedClock(localNow))
+            .SyncIfNeededAsync(Enabled, CancellationToken.None);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal(new CloudSyncState(1, localNow, 1, remoteTime, Enabled.CloudServerUrl, localNow), result.State);
+        Assert.Equal(PlayerTier.Red, Assert.Single(store.ReadCloudRatings()).Tier);
+    }
+
+    [Fact]
+    public async Task SwitchingServersDownloadsEvenWhenCloudTimestampAndVersionMatch()
+    {
+        var store = OpenStore();
+        store.ApplyCloudSnapshot(10, Sample, Sample.AddHours(1), Enabled.CloudServerUrl, [CachedPlayer()]);
+        var moved = Enabled with { CloudServerUrl = "http://another.example.test:8410/rating" };
+        using var client = new HttpClient(new StubHandler(request =>
+        {
+            Assert.Equal("another.example.test", request.RequestUri!.Host);
+            Assert.StartsWith("/rating/api/", request.RequestUri.AbsolutePath);
+            return IsMeta(request) ? Response(Meta(10, 1)) : Response(Snapshot(10, "Orange"));
+        }));
+        var result = await new CloudTierSyncService(store, client).SyncIfNeededAsync(moved, CancellationToken.None);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal("http://another.example.test:8410/rating/", result.State.ServerUrl);
+        Assert.Equal(PlayerTier.Orange, Assert.Single(store.ReadCloudRatings()).Tier);
+    }
+
+    [Fact]
+    public async Task EmptyCacheDownloadsIfServerHasRowsEvenWhenUpdatedAtMatches()
+    {
+        var store = OpenStore();
+        store.ApplyCloudSnapshot(10, Sample, Sample, Enabled.CloudServerUrl, []);
+        using var client = new HttpClient(new StubHandler(request =>
+            IsMeta(request) ? Response(Meta(10, 1)) : Response(Snapshot(10, "Reliable"))));
+        var result = await new CloudTierSyncService(store, client).SyncIfNeededAsync(Enabled, CancellationToken.None);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Single(store.ReadCloudRatings());
+    }
+
+    [Fact]
+    public async Task SnapshotCanBeOlderThanMetaWhenCloudChangesBetweenRequests()
+    {
+        var store = OpenStore();
+        var restoredTime = Sample.AddMinutes(-1);
+        using var client = new HttpClient(new StubHandler(request =>
+            IsMeta(request) ? Response(Meta(10, 9)) : Response(Snapshot(1, "Red", restoredTime))));
+        var result = await new CloudTierSyncService(store, client).SyncIfNeededAsync(Enabled, CancellationToken.None);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal(1, result.State.Version);
+        Assert.Equal(restoredTime, result.State.CloudUpdatedAt);
+    }
+
+    [Fact]
+    public async Task SnapshotFromSameTimestampMustMatchMetaCount()
+    {
+        var store = OpenStore();
+        using var client = new HttpClient(new StubHandler(request =>
+            IsMeta(request) ? Response(Meta(10, 2)) : Response(Snapshot(1, "Red"))));
+        var cloud = new CloudTierSyncService(store, client);
+        await Assert.ThrowsAsync<InvalidDataException>(() => cloud.SyncIfNeededAsync(Enabled, CancellationToken.None));
+        Assert.Empty(store.ReadCloudRatings());
+        Assert.Null(store.ReadCloudSyncState().LastCheckedAt);
+    }
+
+    [Fact]
+    public async Task SuccessfulCloudVoteCanForceRefreshEvenWhenTimestampMatches()
+    {
+        var store = OpenStore();
+        store.ApplyCloudSnapshot(10, Sample, Sample, Enabled.CloudServerUrl, [CachedPlayer()]);
+        using var client = new HttpClient(new StubHandler(request =>
+            IsMeta(request) ? Response(Meta(11, 1)) : Response(Snapshot(11, "Red"))));
+        var cloud = new CloudTierSyncService(store, client);
+        var result = await cloud.SyncIfNeededAsync(Enabled with { EnableCloudTierSync = false }, CancellationToken.None,
+            manual: true, forceSnapshot: true);
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal(PlayerTier.Red, Assert.Single(store.ReadCloudRatings()).Tier);
     }
 
     [Fact]
     public async Task InvalidSnapshotLeavesExistingCloudRowsAndVersionIntact()
     {
         var store = OpenStore();
-        store.ReplaceCloudRatings(10, Sample, [new(Player, "original", PlayerTier.Green, "", 1, 0, 1, 1, Sample)]);
+        store.ReplaceCloudRatings(10, Sample, [CachedPlayer()]);
         using var client = new HttpClient(new StubHandler(request =>
             request.RequestUri!.AbsolutePath.EndsWith("/meta", StringComparison.Ordinal) ? Response(Meta(11, 1)) : Response(Snapshot(11, "Unknown"))));
         await Assert.ThrowsAsync<JsonException>(() =>
@@ -171,54 +264,114 @@ public sealed class VpkAndCloudSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task PostsOnlyRealMvmSightingsWithTheConfiguredTokenAndProtocolFields()
+    public async Task CloudIdentityAndVotesUseExplicitEndpointsAndSendOnlyRatingFields()
     {
-        var store = OpenStore();
-        var tracker = new SessionTracker(store);
-        tracker.MarkBoundary(startedMission: "mvm_decoy_int");
-        tracker.Record(new StatusSnapshot("回合[4/6]", "192.0.2.9:27015", "mvm_decoy",
-            [new(Own, "我"), new(Player, "已记录队友")]), Own, Sample);
-        store.UpsertLocalRating(Player, "已记录队友", PlayerTier.Orange, "本地原因");
-        store.UpsertLocalRating(RatedOnly, "仅有评价", PlayerTier.Red, "无对局记录");
-        store.ReplaceCloudRatings(12, Sample, [new(LiveOnly, "云端记录", PlayerTier.Red, "cloud only", 0, 3, -3, 1, Sample)]);
-
-        var live = new CurrentMatch("mvm_steel", "mvm_steel_expert", 1, 6, false, Sample.AddMinutes(5), null,
-            [new(LiveOnly, "当前队友", Sample.AddMinutes(5), Sample.AddMinutes(6))])
-            { ServerKey = "live:27015", ServerName = "当前服务器" };
-        const string rawToken = "offline-fixture-token";
         using var client = new HttpClient(new StubHandler(async request =>
         {
+            Assert.Equal(ApiToken, Assert.Single(request.Headers.GetValues("X-Api-Token")));
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.Equal("/tiers/api/client/me", path);
+                Assert.Null(request.Content);
+                return Response($$"""{"id":7,"username":"tester","displayName":"测试员","steamId64":{{Player}},"roles":["Evaluator"],"canVote":true}""");
+            }
+            if (request.Method == HttpMethod.Delete)
+            {
+                Assert.Equal($"/tiers/api/client/votes/{Player}", path);
+                Assert.Null(request.Content);
+                return Response("""{"version":3}""");
+            }
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("/tiers/api/client/sightings", request.RequestUri!.AbsolutePath);
-            Assert.Equal(rawToken, Assert.Single(request.Headers.GetValues("X-Api-Token")));
+            Assert.Equal("/tiers/api/client/votes", path);
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
-            Assert.Equal(Own, json.RootElement.GetProperty("reporterSteamId64").GetInt64());
-            var entries = json.RootElement.GetProperty("entries").EnumerateArray().ToDictionary(row => row.GetProperty("steamId64").GetInt64());
-            Assert.Equal(2, entries.Count);
-            Assert.False(entries.ContainsKey(RatedOnly));
-            Assert.Equal("Orange", entries[Player].GetProperty("localTier").GetString());
-            Assert.Equal("本地原因", entries[Player].GetProperty("reason").GetString());
-            Assert.Equal("mvm_decoy_int", entries[Player].GetProperty("mission").GetString());
-            Assert.Equal("mvm_steel", entries[LiveOnly].GetProperty("map").GetString());
-            Assert.Equal("当前服务器", entries[LiveOnly].GetProperty("serverName").GetString());
-            Assert.Equal(Sample.AddMinutes(6), entries[LiveOnly].GetProperty("seenAt").GetDateTimeOffset());
-            Assert.Equal(JsonValueKind.Null, entries[LiveOnly].GetProperty("localTier").ValueKind);
-            return Response("""{"accepted":2,"skipped":0,"message":"ok"}""");
+            var body = json.RootElement;
+            Assert.Equal(new[] { "direction", "expiresInDays", "nickname", "reason", "steamId64" },
+                body.EnumerateObject().Select(property => property.Name).Order());
+            Assert.Equal(Player, body.GetProperty("steamId64").GetInt64());
+            Assert.Equal("队友", body.GetProperty("nickname").GetString());
+            Assert.Equal("Negative", body.GetProperty("direction").GetString());
+            Assert.Equal("测试原因", body.GetProperty("reason").GetString());
+            Assert.Equal(90, body.GetProperty("expiresInDays").GetInt32());
+            return Response("""{"version":2}""");
         }));
-        var service = new CloudTierSyncService(store, client);
-        Assert.Empty(service.PrepareSightings(live, Own, RatedOnly));
-        Assert.Single(service.PrepareSightings(tracker.Current, Own));
-        var entries = service.PrepareSightings(live, Own);
-        var result = await service.UploadSightingsAsync(Enabled.CloudServerUrl, rawToken, Own, entries, CancellationToken.None);
-        Assert.Equal(new SightingUploadResult(2, 0, "ok"), result);
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var identity = await service.GetClientMeAsync(Enabled.CloudServerUrl, " " + ApiToken, CancellationToken.None);
+        Assert.Equal(7, identity.Id);
+        Assert.Equal("tester", identity.Username);
+        Assert.Equal("测试员", identity.DisplayName);
+        Assert.Equal(Player, identity.SteamId64);
+        Assert.Equal("Evaluator", Assert.Single(identity.Roles));
+        Assert.True(identity.CanVote);
+        Assert.Equal(2, (await service.SubmitCloudVoteAsync(Enabled.CloudServerUrl, ApiToken,
+            new(Player, "队友", CloudVoteDirection.Negative, "测试原因", 90), CancellationToken.None)).Version);
+        Assert.Equal(3, (await service.RevokeCloudVoteAsync(Enabled.CloudServerUrl, ApiToken, Player, CancellationToken.None)).Version);
+    }
+
+    [Fact]
+    public async Task MissingCloudAddressOrTokenNeverMakesAnIdentityRequest()
+    {
+        using var client = new HttpClient(new StubHandler(_ =>
+            Task.FromException<HttpResponseMessage>(new InvalidOperationException("Unexpected identity request"))));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var missingAddress = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetClientMeAsync("", ApiToken, CancellationToken.None));
+        Assert.Contains("预警与云端设置", missingAddress.Message);
+        var missingToken = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetClientMeAsync(Enabled.CloudServerUrl, " ", CancellationToken.None));
+        Assert.Contains("填写访问令牌", missingToken.Message);
+    }
+
+    [Fact]
+    public async Task UnauthorizedTokenIncludesActionableSettingsMessage()
+    {
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            service.GetClientMeAsync(Enabled.CloudServerUrl, ApiToken, CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Unauthorized, error.StatusCode);
+        Assert.Contains("重新填写令牌", error.Message);
+    }
+
+    [Fact]
+    public async Task ReadOnlyCloudIdentityIsReportedAndVoteOperationsExplainForbidden()
+    {
+        using var client = new HttpClient(new StubHandler(request => request.Method == HttpMethod.Get
+            ? Response("""{"id":8,"username":"viewer","displayName":"只读","steamId64":null,"roles":[],"canVote":false}""")
+            : new HttpResponseMessage(HttpStatusCode.Forbidden)));
+        var service = new CloudTierSyncService(OpenStore(), client);
+        var identity = await service.GetClientMeAsync(Enabled.CloudServerUrl, ApiToken, CancellationToken.None);
+        Assert.False(identity.CanVote);
+        Assert.Empty(identity.Roles);
+        var writes = new Func<Task<CloudVoteResult>>[]
+        {
+            () => service.SubmitCloudVoteAsync(Enabled.CloudServerUrl, ApiToken,
+                new(Player, "", CloudVoteDirection.Positive, "", null), CancellationToken.None),
+            () => service.RevokeCloudVoteAsync(Enabled.CloudServerUrl, ApiToken, Player, CancellationToken.None)
+        };
+        foreach (var write in writes)
+        {
+            var error = await Assert.ThrowsAsync<HttpRequestException>(write);
+            Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+            Assert.Equal(CloudTierSyncService.NoVotingRole, error.Message);
+        }
     }
 
     private StorageService OpenStore() => new(Path.Combine(_directory, "teammates.db"));
-    private static string Meta(long version, int count) => $$"""{"version":{{version}},"updatedAt":"2026-11-30T08:00:00Z","count":{{count}}}""";
-    private static string Snapshot(long version, string tier) => $$"""
-        {"version":{{version}},"updatedAt":"2026-11-30T08:00:00Z","items":[{"steamId64":{{Player}},"nickname":"cloud","tier":"{{tier}}",
-        "reason":"配合","positiveWeight":2.5,"negativeWeight":1,"netScore":1.5,"voteCount":3,"updatedAt":"2026-11-30T08:00:00Z"}]}
-        """;
+    private static CloudRating CachedPlayer() => new(Player, "original", PlayerTier.Green, "", 1, 0, 1, 1, Sample);
+    private static bool IsMeta(HttpRequestMessage request) => request.RequestUri!.AbsolutePath.EndsWith("/meta", StringComparison.Ordinal);
+    private static string Meta(long version, int count, DateTimeOffset? updatedAt = null) =>
+        JsonSerializer.Serialize(new { version, updatedAt = updatedAt ?? Sample, count });
+    private static string Snapshot(long version, string tier, DateTimeOffset? updatedAt = null, bool empty = false)
+    {
+        object[] items = empty ? [] : [new
+        {
+            steamId64 = Player, nickname = "cloud", tier, reason = "配合", positiveWeight = 2.5,
+            negativeWeight = 1, netScore = 1.5, voteCount = 3, updatedAt = Sample
+        }];
+        return JsonSerializer.Serialize(new { version, updatedAt = updatedAt ?? Sample, items });
+    }
+
     private static HttpResponseMessage Response(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -226,6 +379,11 @@ public sealed class VpkAndCloudSyncTests : IDisposable
     {
         public StubHandler(Func<HttpRequestMessage, HttpResponseMessage> sync) : this(request => Task.FromResult(sync(request))) { }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => handle(request);
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private static byte[] BuildVpk(uint version, ushort archiveIndex, uint offset, byte[] preload, byte[] body, byte[] inline)

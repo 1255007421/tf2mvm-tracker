@@ -191,17 +191,14 @@ public sealed partial class StorageService
     }
 
     public void ReplaceCloudRatings(long version, DateTimeOffset syncedAt, IReadOnlyList<CloudRating> items) =>
-        ApplyCloudSnapshot(version, syncedAt, items);
+        ApplyCloudSnapshot(version, null, syncedAt, null, items);
 
-    internal bool ApplyCloudSnapshot(long version, DateTimeOffset syncedAt, IReadOnlyList<CloudRating> items)
+    internal void ApplyCloudSnapshot(long version, DateTimeOffset? cloudUpdatedAt, DateTimeOffset syncedAt,
+        string? serverUrl, IReadOnlyList<CloudRating> items)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(version);
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        var prior = ReadCloudSyncState(transaction);
-        if (prior.Version > version || (prior.Version == version && prior.LastSyncedAt > syncedAt))
-            return false;
-
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "DELETE FROM cloud_ratings;";
@@ -229,15 +226,33 @@ public sealed partial class StorageService
         }
         command.Parameters.Clear();
         command.CommandText = """
-            INSERT INTO cloud_sync_meta (key, value) VALUES ('version', $version), ('synced_at', $synced)
+            INSERT INTO cloud_sync_meta (key, value) VALUES ('version', $version), ('synced_at', $synced),
+                ('cloud_updated_at', $cloudUpdated), ('server_url', $server), ('checked_at', $checked)
             ON CONFLICT(key) DO UPDATE SET value=excluded.value;
             """;
         command.Parameters.AddWithValue("$version", version.ToString(CultureInfo.InvariantCulture));
-        command.Parameters.AddWithValue("$synced", syncedAt.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$synced", EncodeSyncTime(syncedAt));
+        command.Parameters.AddWithValue("$cloudUpdated", EncodeSyncTime(cloudUpdatedAt));
+        command.Parameters.AddWithValue("$server", serverUrl ?? "");
+        command.Parameters.AddWithValue("$checked", EncodeSyncTime(serverUrl is null ? null : syncedAt));
         command.ExecuteNonQuery();
         transaction.Commit();
-        return true;
     }
+
+    internal void RecordCloudCheck(DateTimeOffset checkedAt)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO cloud_sync_meta (key, value) VALUES ('checked_at', $checked)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value;
+            """;
+        command.Parameters.AddWithValue("$checked", EncodeSyncTime(checkedAt));
+        command.ExecuteNonQuery();
+    }
+
+    private static string EncodeSyncTime(DateTimeOffset? timestamp) =>
+        timestamp?.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) ?? "";
 
     public CloudSyncState ReadCloudSyncState()
     {
@@ -253,42 +268,22 @@ public sealed partial class StorageService
         command.CommandText = """
             SELECT (SELECT value FROM cloud_sync_meta WHERE key = 'version'),
                    (SELECT value FROM cloud_sync_meta WHERE key = 'synced_at'),
-                   (SELECT COUNT(*) FROM cloud_ratings);
+                   (SELECT COUNT(*) FROM cloud_ratings),
+                   (SELECT value FROM cloud_sync_meta WHERE key = 'cloud_updated_at'),
+                   NULLIF((SELECT value FROM cloud_sync_meta WHERE key = 'server_url'), ''),
+                   (SELECT value FROM cloud_sync_meta WHERE key = 'checked_at');
             """;
         using var reader = command.ExecuteReader();
         reader.Read();
         var version = reader.IsDBNull(0) ? 0 : long.Parse(reader.GetString(0), CultureInfo.InvariantCulture);
-        var synced = reader.IsDBNull(1) ? (DateTimeOffset?)null :
-            DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(reader.GetString(1), CultureInfo.InvariantCulture));
-        return new(version, synced, reader.GetInt32(2));
+        return new(version, ReadSyncTime(reader, 1), reader.GetInt32(2), ReadSyncTime(reader, 3),
+            reader.IsDBNull(4) ? null : reader.GetString(4), ReadSyncTime(reader, 5));
     }
+
+    private static DateTimeOffset? ReadSyncTime(SqliteDataReader reader, int column) =>
+        reader.IsDBNull(column) || reader.GetString(column).Length == 0 ? null :
+            DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(reader.GetString(column), CultureInfo.InvariantCulture));
 
     private static DateTimeOffset ReadTime(SqliteDataReader reader, int column) =>
         DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(column));
-
-    internal IReadOnlyList<(long SessionId, SightingEntry Entry)> ReadSightings(long? onlyPlayer = null)
-    {
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT s.id, p.steamid64, p.nickname, s.map, s.mission,
-                COALESCE(NULLIF(s.hostname, ''), s.server_key), MIN(s.last_seen_at, p.last_seen), r.tier, r.reason
-            FROM session_players sp JOIN sessions s ON s.id = sp.session_id
-            JOIN players p ON p.steamid64 = sp.steamid64 LEFT JOIN local_ratings r ON r.steamid64 = p.steamid64
-            WHERE ($id IS NULL OR p.steamid64 = $id) AND lower(substr(s.map, 1, 4)) = 'mvm_'
-            ORDER BY s.last_seen_at DESC, s.id DESC, p.steamid64;
-            """;
-        command.Parameters.AddWithValue("$id", (object?)onlyPlayer ?? DBNull.Value);
-        using var reader = command.ExecuteReader();
-        var results = new List<(long, SightingEntry)>();
-        while (reader.Read())
-        {
-            var id = reader.GetInt64(1);
-            if (SteamIdentity.IsIndividualSteamId64(id))
-                results.Add((reader.GetInt64(0), new(id, reader.GetString(2), reader.GetString(3), reader.GetString(4),
-                    reader.GetString(5), ReadTime(reader, 6), reader.IsDBNull(7) ? null : (PlayerTier)reader.GetInt32(7),
-                    reader.IsDBNull(8) ? "" : reader.GetString(8))));
-        }
-        return results;
-    }
 }

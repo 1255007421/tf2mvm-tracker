@@ -47,7 +47,9 @@
                             MinHeight="30" Padding="11,3" ToolTip="在默认浏览器打开 Steam 主页"/>
                     <Button Content="Steam" Click="OpenSteam" Margin="0,0,6,0" Style="{StaticResource RowBluActionButton}"
                             MinHeight="30" Padding="11,3" ToolTip="在 Steam 客户端中打开主页"/>
-                    <Button x:Name="EditRatingButton" Content="评价" Click="EditRating" Margin="0,0,6,0"
+                    <Button Content="本地评价" Click="EditLocalRating" Margin="0,0,6,0"
+                            Style="{StaticResource RowActionButton}" MinHeight="30" Padding="11,3"/>
+                    <Button x:Name="EditCloudRatingButton" Content="云端评价" Click="EditCloudRating" Margin="0,0,6,0"
                             Style="{StaticResource RowActionButton}" MinHeight="30" Padding="11,3"/>
                     <Button Content="复制" Click="CopyProfile" Style="{StaticResource RowActionButton}"
                             MinHeight="30" Padding="11,3" ToolTip="复制 Steam 主页链接"/>

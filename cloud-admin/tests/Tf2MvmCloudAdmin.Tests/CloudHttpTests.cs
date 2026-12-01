@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Tf2MvmCloudAdmin.Tests;
 
-public sealed class CloudHttpTests : IAsyncLifetime
+public sealed partial class CloudHttpTests : IAsyncLifetime
 {
     private const long SteamBase = 76561197960265728;
     private const long Reporter = SteamBase + 100;
@@ -61,10 +61,8 @@ public sealed class CloudHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SightingsAreTheOnlyPathToCandidatesAndAutoVotingIsIdempotent()
+    public async Task LegacySightingUploadsValidateEntriesAndAutoVotingIsIdempotent()
     {
-        await Expect(_creator, "/api/votes", HttpMethod.Post, HttpStatusCode.BadRequest,
-            new { steamId64 = Player, direction = "Negative" });
         await Expect(_anonymous, "/api/client/sightings", HttpMethod.Post, HttpStatusCode.Unauthorized,
             new { reporterSteamId64 = Reporter, entries = new[] { Entry(Player) } });
         await Expect(_anonymous, "/api/client/sightings", HttpMethod.Post, HttpStatusCode.BadRequest,
@@ -144,6 +142,8 @@ public sealed class CloudHttpTests : IAsyncLifetime
         foreach (var target in new[] { _creatorAccount, admin, owner, combo })
         {
             var path = "/api/admin/members/" + target.Id;
+            await Expect(ownerClient, path, HttpMethod.Put, HttpStatusCode.Forbidden,
+                new { displayName = "Demoted", roles = Array.Empty<string>() });
             await Expect(ownerClient, path + "/disabled", HttpMethod.Put, HttpStatusCode.Forbidden, new { isDisabled = true });
             await Expect(ownerClient, path + "/password", HttpMethod.Post, HttpStatusCode.Forbidden, new { password = NewPassword });
             await Expect(ownerClient, path + "/token", HttpMethod.Post, HttpStatusCode.Forbidden);
@@ -337,14 +337,15 @@ public sealed class CloudHttpTests : IAsyncLifetime
 
     private string DatabaseFile => Path.Combine(_directory, "test.sqlite");
 
-    private WebApplication StartApp() => AppHost.Build(
+    private WebApplication StartApp(params string[] args) => AppHost.Build(
     [
         "--urls", "http://127.0.0.1:0",
         "--contentRoot", FindContentRoot(),
         "--DatabasePath", DatabaseFile,
         "--TF2MVM_INIT_CREATOR_USER=", "--TF2MVM_INIT_CREATOR_PASS=",
-        "--Logging:LogLevel:Default", "Warning"
-    ], _clock);
+        "--Logging:LogLevel:Default", "Warning",
+        .. args
+    ], _clock, _steamVerifier);
 
     private static string FindContentRoot()
     {

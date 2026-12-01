@@ -77,4 +77,16 @@ public sealed class RatingEngineTests
         Assert.True(RatingEngine.Calculate([first with { Match = null }, second with { Match = null }],
             new Weights())!.ConcentratedSingleMatch);
     }
+
+    [Fact]
+    public void VotesWithoutSightingsSplitAtUtcMidnight()
+    {
+        var midnight = new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var first = new ActiveVote(1, Role.Creator, Direction.Negative, "", midnight - 2);
+        var second = new ActiveVote(2, Role.Owner, Direction.Negative, "", midnight - 1);
+        Assert.True(RatingEngine.Calculate([first, second], new Weights())!.ConcentratedSingleMatch);
+        var differentDay = RatingEngine.Calculate([first, second with { UpdatedAt = midnight }], new Weights())!;
+        Assert.Equal(2, differentDay.DistinctNegativeMatches);
+        Assert.False(differentDay.ConcentratedSingleMatch);
+    }
 }

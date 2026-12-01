@@ -116,15 +116,18 @@ public sealed class RatingAndAlertTests : IDisposable
     {
         var store = new StorageService(Database);
         store.UpsertLocalRating(Player, "本地", PlayerTier.Yellow, "本地理由");
-        store.ReplaceCloudRatings(1, Sample, [Cloud(Player, PlayerTier.Red)]);
+        const string server = "https://tracker.example.test/";
+        var cloudTime = Sample.AddDays(-1);
+        store.ApplyCloudSnapshot(10, cloudTime, Sample, server, [Cloud(Player, PlayerTier.Red)]);
         var duplicate = Cloud(Other, PlayerTier.Orange);
-        Assert.Throws<SqliteException>(() => store.ReplaceCloudRatings(2, Sample.AddMinutes(1), [duplicate, duplicate]));
-        Assert.Equal(new CloudSyncState(1, Sample, 1), store.ReadCloudSyncState());
+        Assert.Throws<SqliteException>(() => store.ApplyCloudSnapshot(11, cloudTime.AddMinutes(1), Sample.AddMinutes(1),
+            "https://other.example.test/", [duplicate, duplicate]));
+        Assert.Equal(new CloudSyncState(10, Sample, 1, cloudTime, server, Sample), store.ReadCloudSyncState());
         Assert.Equal(Player, Assert.Single(store.ReadCloudRatings()).SteamId64);
-        store.ReplaceCloudRatings(2, Sample.AddMinutes(1), [duplicate]);
-        store.ReplaceCloudRatings(1, Sample.AddMinutes(2), [Cloud(Third, PlayerTier.Green)]);
-        Assert.Equal(new CloudSyncState(2, Sample.AddMinutes(1), 1), store.ReadCloudSyncState());
-        Assert.Equal(Other, Assert.Single(store.ReadCloudRatings()).SteamId64);
+        var restoredAt = Sample.AddMinutes(2);
+        store.ApplyCloudSnapshot(1, cloudTime.AddDays(-1), restoredAt, server, [Cloud(Third, PlayerTier.Green)]);
+        Assert.Equal(new CloudSyncState(1, restoredAt, 1, cloudTime.AddDays(-1), server, restoredAt), store.ReadCloudSyncState());
+        Assert.Equal(Third, Assert.Single(store.ReadCloudRatings()).SteamId64);
         Assert.Equal(Player, Assert.Single(store.ReadLocalRatings()).SteamId64);
     }
 

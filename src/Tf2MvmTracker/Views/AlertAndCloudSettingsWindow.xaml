@@ -123,17 +123,23 @@
 
                 <Border Style="{StaticResource CardBorder}">
                     <StackPanel>
-                        <TextBlock Text="云端分级获取与上报" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock Text="云端分级与评价" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
                         <CheckBox x:Name="EnableCloudBox" Content="启用云端分级获取（启动时自动检查）"/>
                         <Label Content="云端服务地址" Foreground="{DynamicResource Ink}" Target="{Binding ElementName=CloudUrlBox}" Padding="0,8,0,4"/>
                         <TextBox x:Name="CloudUrlBox" ToolTip="支持 HTTPS 和本机或局域网的 HTTP 地址"/>
-                        <Label Content="访问令牌（可选）" Foreground="{DynamicResource Ink}" Target="{Binding ElementName=TokenBox}" Padding="0,7,0,4"/>
+                        <Label Content="访问令牌" Foreground="{DynamicResource Ink}" Target="{Binding ElementName=TokenBox}" Padding="0,7,0,4"/>
                         <PasswordBox x:Name="TokenBox" Background="{DynamicResource CanvasDeep}" Foreground="{DynamicResource Ink}"
                                      BorderBrush="{DynamicResource Border}" CaretBrush="{DynamicResource Accent}" Padding="8,5"
                                      BorderThickness="1" MinHeight="31" AutomationProperties.Name="访问令牌"/>
                         <TextBlock x:Name="CloudStatusText" Foreground="{DynamicResource InkSecondary}"
                                    TextWrapping="Wrap" Margin="0,9,0,6"/>
-                        <Button x:Name="CheckCloudButton" Content="立即检查云端版本" HorizontalAlignment="Left" Click="CheckCloud"/>
+                        <WrapPanel>
+                            <Button x:Name="CheckCloudButton" Content="立即检查云端分级" Click="CheckCloud" Margin="0,0,7,4"/>
+                            <Button x:Name="VerifyTokenButton" Content="验证令牌与身份" Click="VerifyToken" Margin="0,0,7,4"/>
+                            <Button Content="打开云端网页（Steam 注册/获取令牌）" Click="OpenCloudWebsite" Margin="0,0,0,4"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="IdentityStatusText" Foreground="{DynamicResource InkSecondary}" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </Border>
             </StackPanel>
