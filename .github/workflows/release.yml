@@ -1,0 +1,144 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v2.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Test Windows Client
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Test Windows Client
+        shell: pwsh
+        run: dotnet test Tf2MvmTracker.sln -c Release
+
+      - name: Publish Windows Lite & Self-Contained
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $proj = "src/Tf2MvmTracker/Tf2MvmTracker.csproj"
+          $common = @("-c", "Release", "-r", "win-x64", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:DebugType=None", "-p:DebugSymbols=false")
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          dotnet publish $proj @common --self-contained false -o out/win-x64-lite
+          Compress-Archive -Path out/win-x64-lite/Tf2MvmTracker.exe -DestinationPath "dist/Tf2MvmTracker-$tag-win-x64-lite.zip" -CompressionLevel Optimal
+
+          dotnet publish $proj @common --self-contained true -p:EnableCompressionInSingleFile=true -o out/win-x64
+          Compress-Archive -Path out/win-x64/Tf2MvmTracker.exe -DestinationPath "dist/Tf2MvmTracker-$tag-win-x64.zip" -CompressionLevel Optimal
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-cloud-linux:
+    name: Build & Test Linux Cloud Admin
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Test Cloud Admin
+        run: dotnet test cloud-admin/Tf2MvmCloudAdmin.slnx -c Release
+
+      - name: Publish Linux arm64 & x64 tar.gz
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          PROJ="cloud-admin/src/Tf2MvmCloudAdmin/Tf2MvmCloudAdmin.csproj"
+          mkdir -p dist
+
+          for ARCH in arm64 x64; do
+            OUT="out/linux-${ARCH}"
+            dotnet publish "$PROJ" -c Release -r "linux-${ARCH}" --self-contained false \
+              -p:DebugType=None -p:DebugSymbols=false -o "$OUT"
+            tar -czf "dist/tf2mvm-cloud-admin-${TAG}-linux-${ARCH}.tar.gz" -C "$OUT" .
+          done
+
+      - name: Upload Cloud Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-linux-release
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-cloud-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate Checksums
+        working-directory: dist
+        run: sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
