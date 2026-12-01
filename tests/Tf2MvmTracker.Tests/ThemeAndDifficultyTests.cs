@@ -136,5 +136,53 @@ public sealed class ThemeAndDifficultyTests : IDisposable
         Assert.Contains(@"title=""norm &amp;Guard""", html);
     }
 
+    [Fact]
+    public void DarkAndLightThemesDefineIdenticalKeysAndReadableContrast()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var dark = (System.Windows.ResourceDictionary)System.Windows.Application.LoadComponent(
+                    new Uri("/Tf2MvmTracker;component/Themes/DarkTheme.xaml", UriKind.Relative));
+                var light = (System.Windows.ResourceDictionary)System.Windows.Application.LoadComponent(
+                    new Uri("/Tf2MvmTracker;component/Themes/LightTheme.xaml", UriKind.Relative));
+
+                var darkKeys = dark.Keys.Cast<object>().Select(k => k.ToString()!).OrderBy(k => k).ToArray();
+                var lightKeys = light.Keys.Cast<object>().Select(k => k.ToString()!).OrderBy(k => k).ToArray();
+                Assert.Equal(darkKeys, lightKeys);
+
+                static double Contrast(System.Windows.Media.Color a, System.Windows.Media.Color b)
+                {
+                    static double Channel(byte v)
+                    {
+                        var s = v / 255.0;
+                        return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+                    }
+                    static double Lum(System.Windows.Media.Color c) => 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+                    var (l1, l2) = (Lum(a), Lum(b));
+                    return (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
+                }
+
+                static System.Windows.Media.Color BrushColor(System.Windows.ResourceDictionary dict, string key) =>
+                    ((System.Windows.Media.SolidColorBrush)dict[key]).Color;
+
+                Assert.True(Contrast(BrushColor(dark, "Ink"), BrushColor(dark, "Canvas")) >= 7.0);
+                Assert.True(Contrast(BrushColor(dark, "Ink"), BrushColor(dark, "Surface")) >= 7.0);
+                Assert.True(Contrast(BrushColor(dark, "AccentInk"), BrushColor(dark, "Accent")) >= 4.5);
+                Assert.True(Contrast(BrushColor(light, "Ink"), BrushColor(light, "Canvas")) >= 7.0);
+                Assert.True(Contrast(BrushColor(light, "Ink"), BrushColor(light, "Surface")) >= 7.0);
+                Assert.True(Contrast(BrushColor(light, "AccentInk"), BrushColor(light, "Accent")) >= 4.5);
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+            throw new AggregateException(failure);
+    }
+
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 }

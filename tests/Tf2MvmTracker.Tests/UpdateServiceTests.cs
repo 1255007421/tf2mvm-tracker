@@ -266,6 +266,66 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Empty(Directory.GetFiles(updates, "*", SearchOption.AllDirectories));
     }
 
+    [Fact]
+    public async Task FallsBackToWebRedirectAndVerifiesSha256SumsWhenGitHubApiIsRateLimited()
+    {
+        var publishedExe = Path.Combine(_directory, "Tf2MvmTracker.exe");
+        await File.WriteAllBytesAsync(publishedExe, ExecutableBytes);
+        var zipPath = CreateZip(("Tf2MvmTracker.exe", ExecutableBytes));
+        var payload = await File.ReadAllBytesAsync(zipPath);
+        var sha = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        var checksums = $"0000000000000000000000000000000000000000000000000000000000000000  Tf2MvmTracker-v2.2.0-win-x64.zip\n{sha}  Tf2MvmTracker-v2.2.0-win-x64-lite.zip\n";
+
+        using var client = new HttpClient(new StubHandler(request =>
+        {
+            var url = request.RequestUri!;
+            if (url.AbsoluteUri == UpdateService.ReleaseApi)
+                return new(HttpStatusCode.Forbidden);
+            if (url.AbsoluteUri == UpdateService.LatestReleasePage)
+                return new(HttpStatusCode.Found)
+                {
+                    Headers = { Location = new Uri("https://github.com/ReiMariFOREVER225/tf2mvm-tracker/releases/tag/v2.2.0") }
+                };
+            if (url.AbsolutePath.EndsWith("/SHA256SUMS.txt", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new StringContent(checksums) };
+            if (url.AbsolutePath.EndsWith("/Tf2MvmTracker-v2.2.0-win-x64-lite.zip", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            throw new InvalidOperationException("Unexpected URL: " + url);
+        }));
+
+        var service = new UpdateService(client, publishedExe, Path.Combine(_directory, "updates"));
+        var info = Assert.IsType<UpdateInfo>(await service.CheckForUpdatesAsync("2.1.1", CancellationToken.None));
+        Assert.Equal("v2.2.0", info.Tag);
+        Assert.Equal("Tf2MvmTracker-v2.2.0-win-x64-lite.zip", info.Asset?.Name);
+        Assert.Equal("sha256:" + sha, info.Asset?.Digest);
+
+        var staged = await service.DownloadAndStageUpdateAsync(info, null, CancellationToken.None);
+        Assert.Equal(ExecutableBytes, await File.ReadAllBytesAsync(staged));
+    }
+
+    [Fact]
+    public async Task WebRedirectFallbackReturnsNullWithoutFetchingChecksumsWhenAlreadyCurrent()
+    {
+        var requests = new List<string>();
+        using var client = new HttpClient(new StubHandler(request =>
+        {
+            var uri = request.RequestUri!.AbsoluteUri;
+            requests.Add(uri);
+            if (uri == UpdateService.ReleaseApi)
+                return new(HttpStatusCode.TooManyRequests);
+            if (uri == UpdateService.LatestReleasePage)
+                return new(HttpStatusCode.Found)
+                {
+                    Headers = { Location = new Uri("https://github.com/ReiMariFOREVER225/tf2mvm-tracker/releases/tag/v2.1.1") }
+                };
+            throw new InvalidOperationException("Should not fetch checksums when already current: " + uri);
+        }));
+
+        var service = new UpdateService(client, null, Path.Combine(_directory, "updates"));
+        Assert.Null(await service.CheckForUpdatesAsync("2.1.1", CancellationToken.None));
+        Assert.Equal([UpdateService.ReleaseApi, UpdateService.LatestReleasePage], requests);
+    }
+
     private string CreateZip(params (string Name, byte[] Data)[] entries)
     {
         var path = Path.Combine(_directory, "fixture.zip");

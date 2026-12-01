@@ -171,13 +171,16 @@ public sealed partial class StorageService
             ? player with { Rating = rating } : player).ToList();
     }
 
-    public IReadOnlyList<TeammateRecord> ReadRatedTeammates(IReadOnlySet<long>? steamFriends = null)
+    public IReadOnlyList<TeammateRecord> ReadRatedTeammates(IReadOnlySet<long>? steamFriends = null,
+        IReadOnlySet<long>? excludedSteamIds = null)
     {
         var ratings = ReadRatingMap();
         var players = ReadPlayersWhere("""
             p.steamid64 IN (SELECT steamid64 FROM local_ratings UNION SELECT steamid64 FROM cloud_ratings)
             """, steamFriends).ToDictionary(player => player.SteamId64);
-        return ratings.Select(pair =>
+        return ratings
+            .Where(pair => excludedSteamIds is null || !excludedSteamIds.Contains(pair.Key))
+            .Select(pair =>
         {
             var (id, rating) = pair;
             var localNickname = rating.Local?.Nickname;

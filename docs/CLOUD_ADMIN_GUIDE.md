@@ -86,7 +86,7 @@ sudo mkdir -p /opt/tf2mvm-cloud-admin /var/lib/tf2mvm
 
 # 解压已下载或上传的 .tar.gz 包
 sudo rm -rf /opt/tf2mvm-cloud-admin/*
-sudo tar -xzf ~/tf2mvm-cloud-admin-v2.1.1-linux-arm64.tar.gz -C /opt/tf2mvm-cloud-admin/
+sudo tar -xzf ~/tf2mvm-cloud-admin-v2.1.2-linux-arm64.tar.gz -C /opt/tf2mvm-cloud-admin/
 sudo chown -R tf2mvm:tf2mvm /opt/tf2mvm-cloud-admin /var/lib/tf2mvm
 ```
 

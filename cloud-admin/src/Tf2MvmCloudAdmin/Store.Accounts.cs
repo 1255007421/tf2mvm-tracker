@@ -103,6 +103,13 @@ internal sealed partial class Store(Database database, TimeProvider clock)
             throw new ApiFailure(409, "该 Steam 账号已被其他成员绑定。");
         db.Execute("UPDATE accounts SET steam_id = $steam WHERE id = $id", ("$steam", steamId), ("$id", accountId));
         db.Execute("DELETE FROM openid_states WHERE bind_account_id = $id", ("$id", accountId));
+        if (db.Execute("UPDATE votes SET revoked = 1, updated_at = $now WHERE account_id = $id AND steam_id = $steam AND revoked = 0",
+                ("$now", now), ("$id", accountId), ("$steam", steamId)) != 0)
+        {
+            ProcessExpiredVotes(db, now, publish: false);
+            Recalculate(db, [steamId], now);
+            Publish(db, now);
+        }
         Audit(db, now, actor.Id, "绑定Steam", accountId.ToString(), Input.SteamId(steamId));
         return true;
     });

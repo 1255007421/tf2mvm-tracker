@@ -15,25 +15,30 @@
             <BooleanToVisibilityConverter x:Key="CloudVoteVisibility"/>
             <Style x:Key="RosterTab" TargetType="ListBoxItem">
                 <Setter Property="Foreground" Value="{DynamicResource InkSecondary}"/>
-                <Setter Property="Padding" Value="15,6"/>
-                <Setter Property="Margin" Value="0,0,4,0"/>
+                <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="Padding" Value="16,6"/>
+                <Setter Property="Margin" Value="0,0,5,0"/>
+                <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ListBoxItem">
-                            <Border x:Name="TabBorder" Background="{DynamicResource Surface}" CornerRadius="6"
-                                    BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                                    Padding="{TemplateBinding Padding}">
+                            <Border x:Name="TabBorder" Background="{DynamicResource Surface}" CornerRadius="3,3,2,2"
+                                    BorderBrush="{DynamicResource Border}" BorderThickness="1,1,1,2"
+                                    Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                                 <ContentPresenter/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource SurfaceHover}"/>
+                                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSoft}"/>
-                                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentSoftBorder}"/>
+                                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                    <Setter TargetName="TabBorder" Property="BorderThickness" Value="1,1,1,3"/>
                                     <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                    <Setter Property="FontWeight" Value="Bold"/>
                                 </Trigger>
                                 <Trigger Property="IsKeyboardFocused" Value="True">
                                     <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -43,35 +48,15 @@
                     </Setter.Value>
                 </Setter>
             </Style>
-            <Style x:Key="RosterMenuItem" TargetType="MenuItem">
-                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-                <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="MenuItem">
-                            <Border x:Name="MenuRow" Padding="11,5" Background="{TemplateBinding Background}" CornerRadius="4">
-                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsHighlighted" Value="True">
-                                    <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource SelectionFill}"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
             <ContextMenu x:Key="RosterContextMenu"
-                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
-                         Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource BorderStrong}"
-                         Foreground="{DynamicResource Ink}" BorderThickness="1" Padding="4">
-                <MenuItem Header="本地评价" Tag="Rate" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="云端评价" Tag="CloudRate" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="打开网页主页" Tag="Web" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="在 Steam 打开" Tag="Steam" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="复制 Steam 主页链接" Tag="CopyProfile" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="复制 SteamID64" Tag="CopySteamId" Style="{StaticResource RosterMenuItem}"/>
-                <MenuItem Header="查看详细记录（更多）" Tag="More" Style="{StaticResource RosterMenuItem}"/>
+                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                <MenuItem Header="本地评价" Tag="Rate"/>
+                <MenuItem Header="云端评价" Tag="CloudRate"/>
+                <MenuItem Header="打开网页主页" Tag="Web"/>
+                <MenuItem Header="在 Steam 打开" Tag="Steam"/>
+                <MenuItem Header="复制 Steam 主页链接" Tag="CopyProfile"/>
+                <MenuItem Header="复制 SteamID64" Tag="CopySteamId"/>
+                <MenuItem Header="查看详细记录（更多）" Tag="More"/>
             </ContextMenu>
             <Style x:Key="RosterRowWithMenu" TargetType="DataGridRow" BasedOn="{StaticResource TrackerRowStyle}">
                 <Setter Property="ContextMenu" Value="{StaticResource RosterContextMenu}"/>
@@ -79,8 +64,8 @@
         </ResourceDictionary>
     </Window.Resources>
     <DockPanel>
-        <!-- Mann Co. hazard band -->
-        <Border DockPanel.Dock="Top" Height="4" Background="{DynamicResource HazardStripe}" Opacity="0.9"/>
+        <!-- MvM industrial hazard stripe -->
+        <Border DockPanel.Dock="Top" Height="5" Background="{DynamicResource HazardStripe}"/>
 
         <Grid Margin="20,14,20,16">
             <Grid.RowDefinitions>

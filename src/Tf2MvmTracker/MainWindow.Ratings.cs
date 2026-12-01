@@ -28,9 +28,23 @@ public partial class MainWindow
     public static readonly DependencyProperty CanCloudVoteProperty = CanCloudVotePropertyKey.DependencyProperty;
     public bool CanCloudVote => (bool)GetValue(CanCloudVoteProperty);
     private long _cloudIdentityCheck;
+    private long? _cloudIdentitySteamId;
     private int _cloudChecks;
     private bool _cloudRatingBusy;
     private string _cloudStatus = "";
+
+    private IReadOnlySet<long> GetOwnSteamIds()
+    {
+        var ids = new HashSet<long>();
+        if (string.IsNullOrWhiteSpace(_detectedSteam.SteamPath))
+            _detectedSteam = _steam.Detect();
+        if ((_config.SteamIdOverride ?? _steam.DetectSteamId(_detectedSteam.SteamPath)) is { } localOwn &&
+            SteamIdentity.IsIndividualSteamId64(localOwn))
+            ids.Add(localOwn);
+        if (_cloudIdentitySteamId is { } cloudOwn && SteamIdentity.IsIndividualSteamId64(cloudOwn))
+            ids.Add(cloudOwn);
+        return ids;
+    }
 
     private PlayerTier SelectedTierFilter => TierFilterBox.SelectedValue is PlayerTier value ? value : PlayerTier.None;
     private bool HasRatingFilters => _page == RosterPage.Ratings &&
@@ -70,6 +84,11 @@ public partial class MainWindow
 
     private bool EditLocalRating(Window owner, TeammateRecord player)
     {
+        if (GetOwnSteamIds().Contains(player.SteamId64))
+        {
+            ShowCloudRatingWarning(owner, "不能评价本人自己的 Steam 账号。", "本地评价");
+            return false;
+        }
         try
         {
             var rating = _storage.ReadRatingMap([player.SteamId64]).GetValueOrDefault(player.SteamId64);
@@ -96,6 +115,11 @@ public partial class MainWindow
     {
         if (_cloudRatingBusy || _quitting)
             return false;
+        if (GetOwnSteamIds().Contains(player.SteamId64))
+        {
+            ShowCloudRatingWarning(owner, "不能评价本人自己的 Steam 账号。");
+            return false;
+        }
         _cloudRatingBusy = true;
         var config = _config;
         try
@@ -104,6 +128,11 @@ public partial class MainWindow
             var identity = await RequireCloudVotingIdentityAsync(config.CloudServerUrl, token);
             if (_quitting || !owner.IsVisible)
                 return false;
+            if (identity.SteamId64 == player.SteamId64 || GetOwnSteamIds().Contains(player.SteamId64))
+            {
+                ShowCloudRatingWarning(owner, "不能评价本人自己的 Steam 账号。");
+                return false;
+            }
 
             var rating = _storage.ReadRatingMap([player.SteamId64]).GetValueOrDefault(player.SteamId64);
             var editor = new CloudRatingDialogWindow(player with { Rating = rating }, identity, _cloudTier,
@@ -146,7 +175,7 @@ public partial class MainWindow
                 return;
 
             var dialog = new CloudBatchUploadDialogWindow(_storage.ReadLocalRatings(), identity, _cloudTier,
-                config.CloudServerUrl, token, _updateLifetime.Token) { Owner = this };
+                config.CloudServerUrl, token, _updateLifetime.Token, GetOwnSteamIds()) { Owner = this };
             var completed = dialog.ShowDialog() == true;
             if (_quitting || dialog.Submitted == 0)
                 return;
@@ -218,16 +247,24 @@ public partial class MainWindow
     {
         var check = MatchesCloudCredentials(serverUrl, token) ? ++_cloudIdentityCheck : 0;
         var canVote = false;
+        long? boundSteamId = null;
         try
         {
             var identity = await _cloudTier.GetClientMeAsync(serverUrl, token, _updateLifetime.Token);
             canVote = identity.CanVote;
+            boundSteamId = identity.SteamId64;
             return identity;
         }
         finally
         {
             if (!_quitting && check != 0 && check == _cloudIdentityCheck)
+            {
+                var steamChanged = _cloudIdentitySteamId != boundSteamId;
+                _cloudIdentitySteamId = boundSteamId;
                 SetCloudVotingAccess(canVote);
+                if (steamChanged && _page == RosterPage.Ratings)
+                    RefreshPage();
+            }
         }
     }
 

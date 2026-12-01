@@ -291,6 +291,37 @@ public sealed partial class CloudHttpTests
             new { action = "disable", memberIds = memberIds[..5000], padding = new string('a', 1024 * 1024) });
     }
 
+    [Fact]
+    public async Task PreventsSelfRatingAcrossAllRoutesAndRevokesPriorSelfVoteUponSteamBinding()
+    {
+        var account = await Create(_creator, "self_voter", "Owner");
+        var owner = await SignIn(account);
+        // Vote for Player BEFORE binding Steam, then bind Steam to Player -> prior self-vote must be revoked & recalculated!
+        await Vote(owner, Player, "Positive", "绑定前先给自己刷好评");
+        Assert.Single((await Snapshot()).Items, row => row.SteamId64 == Player && row.PositiveWeight == 3);
+
+        var flow = await BeginSteam(owner, bind: true);
+        using var callback = await owner.GetAsync(flow.Callback(Player));
+        Assert.Equal(HttpStatusCode.Found, callback.StatusCode);
+        Assert.Empty((await Snapshot()).Items);
+
+        // Now all Web, Admin Batch, Client Single, Client Batch, and Legacy Sighting self-votes must be blocked!
+        const long otherPlayer = SteamBase + 99;
+        await Expect(owner, "/api/votes", HttpMethod.Post, HttpStatusCode.BadRequest,
+            new { steamId64 = Player, direction = "Positive", reason = "自评" });
+        await Expect(owner, PlayerBatchRoute, HttpMethod.Post, HttpStatusCode.BadRequest,
+            new { action = "vote", steamIds = new[] { otherPlayer, Player }, direction = "Positive", reason = "批量夹带自评" });
+        await Expect(_anonymous, "/api/client/votes", HttpMethod.Post, HttpStatusCode.BadRequest,
+            new { steamId64 = Player, direction = "Positive", reason = "客户端自评" }, account.Token);
+        await Expect(_anonymous, ClientVoteBatchRoute, HttpMethod.Post, HttpStatusCode.BadRequest,
+            new { items = new[] { BatchVote(otherPlayer, "Positive", 0), BatchVote(Player, "Positive", 0) } }, account.Token);
+
+        var sightingRes = await Json(_anonymous, "/api/client/sightings", HttpMethod.Post,
+            new { reporterSteamId64 = otherPlayer, entries = new[] { Entry(Player, "Green", "伪造他人上报自己") } }, account.Token);
+        Assert.Equal(0, sightingRes.GetProperty("accepted").GetInt32());
+        Assert.Empty((await Snapshot()).Items);
+    }
+
     private static object BatchVote(long steamId, string direction = "Negative", int days = 30, string reason = "批量评价") =>
         new { steamId64 = steamId.ToString(), nickname = "批量玩家", direction, reason, expiresInDays = days };
 

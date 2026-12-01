@@ -162,16 +162,116 @@ internal sealed partial class UpdateService
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var preferLite = DetectIsLiteExecutable(_processPath);
         try
         {
-            using var response = await GetAsync(new Uri(ReleaseApi), currentVersion, githubApi: true, timeout.Token)
-                .ConfigureAwait(false);
-            var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            return ParseLatestRelease(json, currentVersion, DetectIsLiteExecutable(_processPath));
+            try
+            {
+                using var response = await GetAsync(new Uri(ReleaseApi), currentVersion, githubApi: true, timeout.Token)
+                    .ConfigureAwait(false);
+                var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                return ParseLatestRelease(json, currentVersion, preferLite);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+            {
+                return await CheckViaWebRedirectAsync(currentVersion, preferLite, timeout.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             throw new TimeoutException("连接 GitHub 超时。");
+        }
+    }
+
+    internal static string? ParseSha256Sums(string content, string assetName)
+    {
+        using var reader = new StringReader(content);
+        while (reader.ReadLine() is { } rawLine)
+        {
+            var line = rawLine.Trim();
+            if (line.Length < 66)
+                continue;
+            var hash = line[..64];
+            if (!hash.All(Uri.IsHexDigit) || !char.IsWhiteSpace(line[64]))
+                continue;
+            var name = line[65..].TrimStart().TrimStart('*');
+            if (name.Equals(assetName, StringComparison.OrdinalIgnoreCase))
+                return "sha256:" + hash.ToLowerInvariant();
+        }
+        return null;
+    }
+
+    private async Task<UpdateInfo?> CheckViaWebRedirectAsync(string currentVersion, bool preferLiteAsset, CancellationToken ct)
+    {
+        var tag = await ResolveLatestTagViaRedirectAsync(currentVersion, ct).ConfigureAwait(false);
+        if (!IsNewerVersion(currentVersion, tag))
+            return null;
+
+        var escapedTag = Uri.EscapeDataString(tag);
+        var assetName = preferLiteAsset
+            ? $"Tf2MvmTracker-{tag}-win-x64-lite.zip"
+            : $"Tf2MvmTracker-{tag}-win-x64.zip";
+        var downloadUrl = $"https://github.com/{Repository}/releases/download/{escapedTag}/{Uri.EscapeDataString(assetName)}";
+        var digest = await TryReadDigestFromChecksumsAsync(escapedTag, assetName, currentVersion, ct).ConfigureAwait(false);
+        var releaseUrl = $"https://github.com/{Repository}/releases/tag/{escapedTag}";
+        var notes = $"GitHub API 触发访问限流，已通过网页通道检测到新版本 {tag}。完整更新说明可点击打开 Release 页面查看。";
+        return new(tag, tag, notes, releaseUrl, null, new ReleaseAsset(assetName, downloadUrl, 0, digest));
+    }
+
+    private async Task<string> ResolveLatestTagViaRedirectAsync(string currentVersion, CancellationToken ct)
+    {
+        const string prefix = "/" + Repository + "/releases/tag/";
+        var url = new Uri(LatestReleasePage);
+        var agentVersion = TryParseVersion(currentVersion, out _) ? currentVersion.Trim() : "unknown";
+        for (var redirects = 0; redirects <= 5; redirects++)
+        {
+            if (!IsGitHubUri(url))
+                throw new InvalidDataException("GitHub 将更新请求重定向到了不受信任的地址。");
+            if (url.IdnHost.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+                url.AbsolutePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rawTag = Uri.UnescapeDataString(url.AbsolutePath[prefix.Length..]).Trim('/');
+                if (TryParseVersion(rawTag, out _))
+                    return rawTag;
+                throw new InvalidDataException("GitHub 返回了无法识别的版本号。");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd($"Tf2MvmTracker/{agentVersion}");
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect
+                && response.Headers.Location is { } location)
+            {
+                url = new Uri(url, location);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            throw new InvalidDataException("无法从 GitHub Release 页面解析最新版本号。");
+        }
+        throw new HttpRequestException("GitHub 更新请求跳转次数过多。");
+    }
+
+    private async Task<string?> TryReadDigestFromChecksumsAsync(string escapedTag, string assetName, string currentVersion, CancellationToken ct)
+    {
+        var checksumsUrl = new Uri($"https://github.com/{Repository}/releases/download/{escapedTag}/SHA256SUMS.txt");
+        try
+        {
+            using var response = await GetAsync(checksumsUrl, currentVersion, githubApi: false, ct).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024 + 1];
+            int total = 0, read;
+            while (total < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false)) > 0)
+                total += read;
+            if (total >= buffer.Length)
+                throw new InvalidDataException("校验文件超出大小限制。");
+            var text = Encoding.UTF8.GetString(buffer, 0, total);
+            return ParseSha256Sums(text, assetName);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
         }
     }
 

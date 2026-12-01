@@ -1,115 +1,119 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Mann Co. Archive palette -->
-    <SolidColorBrush x:Key="Canvas" Color="#F4F1EA"/>
-    <SolidColorBrush x:Key="CanvasDeep" Color="#EAE4D8"/>
-    <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="SurfaceRaised" Color="#F6F3ED"/>
-    <SolidColorBrush x:Key="SurfaceSubtle" Color="#EFECE4"/>
-    <SolidColorBrush x:Key="SurfaceHover" Color="#EDE6DA"/>
-    <SolidColorBrush x:Key="SurfacePressed" Color="#E3DACB"/>
-    <SolidColorBrush x:Key="HeaderFill" Color="#EFE9DE"/>
-    <SolidColorBrush x:Key="Ink" Color="#1E1913"/>
-    <SolidColorBrush x:Key="InkSecondary" Color="#463C31"/>
-    <SolidColorBrush x:Key="Muted" Color="#706354"/>
-    <SolidColorBrush x:Key="Placeholder" Color="#8C7E6E"/>
-    <SolidColorBrush x:Key="Border" Color="#D8CFC2"/>
-    <SolidColorBrush x:Key="BorderStrong" Color="#BFB2A0"/>
-    <SolidColorBrush x:Key="BorderSubtle" Color="#E6DFD3"/>
-    <SolidColorBrush x:Key="Accent" Color="#C77610"/>
-    <SolidColorBrush x:Key="AccentHover" Color="#D9851A"/>
-    <SolidColorBrush x:Key="AccentPressed" Color="#AE6409"/>
-    <SolidColorBrush x:Key="AccentInk" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="AccentSoft" Color="#FDF2E0"/>
-    <SolidColorBrush x:Key="AccentSoftHover" Color="#F9E6C7"/>
-    <SolidColorBrush x:Key="AccentSoftBorder" Color="#E5BD82"/>
-    <SolidColorBrush x:Key="SelectionFill" Color="#FBEBD0"/>
-    <SolidColorBrush x:Key="RowAlt" Color="#FAF8F3"/>
-    <SolidColorBrush x:Key="RowHover" Color="#F2EBE0"/>
-    <SolidColorBrush x:Key="Blu" Color="#1E5A96"/>
-    <SolidColorBrush x:Key="BluSoft" Color="#EAF2FB"/>
-    <SolidColorBrush x:Key="BluSoftHover" Color="#DCEBFA"/>
-    <SolidColorBrush x:Key="BluBorder" Color="#B3CDE8"/>
-    <SolidColorBrush x:Key="SteamIdInk" Color="#274F78"/>
-    <SolidColorBrush x:Key="Red" Color="#B93228"/>
-    <SolidColorBrush x:Key="Success" Color="#1D6F35"/>
-    <SolidColorBrush x:Key="SuccessSoft" Color="#E9F7ED"/>
-    <SolidColorBrush x:Key="SuccessBorder" Color="#9BD3AA"/>
-    <SolidColorBrush x:Key="Warning" Color="#A86800"/>
-    <SolidColorBrush x:Key="WarningSoft" Color="#FDF4E1"/>
-    <SolidColorBrush x:Key="WarningBorder" Color="#E4BE74"/>
-    <SolidColorBrush x:Key="Danger" Color="#B93228"/>
-    <SolidColorBrush x:Key="DangerSoft" Color="#FDECEB"/>
-    <SolidColorBrush x:Key="NeutralDot" Color="#8C8073"/>
+    <!--
+        Palette: "Mann Co. Tour of Duty / Field Dossier"
+        Vintage Manila & parchment dossier stock, heavy charcoal ink,
+        Mann Co. rust-orange stamp, RED & BLU mercenary markings.
+    -->
+    <SolidColorBrush x:Key="Canvas" Color="#EAE1CF"/>
+    <SolidColorBrush x:Key="CanvasDeep" Color="#DFD4BE"/>
+    <SolidColorBrush x:Key="Surface" Color="#F6F0E4"/>
+    <SolidColorBrush x:Key="SurfaceRaised" Color="#FBF7EE"/>
+    <SolidColorBrush x:Key="SurfaceSubtle" Color="#EDE4D3"/>
+    <SolidColorBrush x:Key="SurfaceHover" Color="#E4D9C4"/>
+    <SolidColorBrush x:Key="SurfacePressed" Color="#D8CBB2"/>
+    <SolidColorBrush x:Key="HeaderFill" Color="#E1D6C0"/>
+    <SolidColorBrush x:Key="Ink" Color="#221E1A"/>
+    <SolidColorBrush x:Key="InkSecondary" Color="#483F36"/>
+    <SolidColorBrush x:Key="Muted" Color="#6B6052"/>
+    <SolidColorBrush x:Key="Placeholder" Color="#857868"/>
+    <SolidColorBrush x:Key="Border" Color="#C2B49B"/>
+    <SolidColorBrush x:Key="BorderStrong" Color="#9E8E74"/>
+    <SolidColorBrush x:Key="BorderSubtle" Color="#D5C8B2"/>
+    <SolidColorBrush x:Key="Accent" Color="#B04E14"/>
+    <SolidColorBrush x:Key="AccentHover" Color="#C45A1C"/>
+    <SolidColorBrush x:Key="AccentPressed" Color="#943F0E"/>
+    <SolidColorBrush x:Key="AccentInk" Color="#FFFDF9"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#F7E6D0"/>
+    <SolidColorBrush x:Key="AccentSoftHover" Color="#F2D9B8"/>
+    <SolidColorBrush x:Key="AccentSoftBorder" Color="#D49A6A"/>
+    <SolidColorBrush x:Key="SelectionFill" Color="#F3DEC0"/>
+    <SolidColorBrush x:Key="RowAlt" Color="#F1E9DA"/>
+    <SolidColorBrush x:Key="RowHover" Color="#E7DCC7"/>
+    <SolidColorBrush x:Key="Blu" Color="#285882"/>
+    <SolidColorBrush x:Key="BluSoft" Color="#E1ECF5"/>
+    <SolidColorBrush x:Key="BluSoftHover" Color="#D2E3F2"/>
+    <SolidColorBrush x:Key="BluBorder" Color="#9BBAD6"/>
+    <SolidColorBrush x:Key="SteamIdInk" Color="#264E73"/>
+    <SolidColorBrush x:Key="Red" Color="#AD322E"/>
+    <SolidColorBrush x:Key="Success" Color="#24692B"/>
+    <SolidColorBrush x:Key="SuccessSoft" Color="#E1F0E2"/>
+    <SolidColorBrush x:Key="SuccessBorder" Color="#8EC293"/>
+    <SolidColorBrush x:Key="Warning" Color="#945B00"/>
+    <SolidColorBrush x:Key="WarningSoft" Color="#F7EBD0"/>
+    <SolidColorBrush x:Key="WarningBorder" Color="#D6B065"/>
+    <SolidColorBrush x:Key="Danger" Color="#B02E2A"/>
+    <SolidColorBrush x:Key="DangerSoft" Color="#F7E0DE"/>
+    <SolidColorBrush x:Key="NeutralDot" Color="#827668"/>
 
-    <SolidColorBrush x:Key="ToolTipFill" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="DangerButtonFill" Color="#FDECEB"/>
-    <SolidColorBrush x:Key="DangerBorder" Color="#E6A6A1"/>
-    <SolidColorBrush x:Key="DangerHover" Color="#FADBD8"/>
-    <SolidColorBrush x:Key="DangerPressed" Color="#F5C7C3"/>
-    <SolidColorBrush x:Key="ComboPopupFill" Color="#F6F3ED"/>
-    <SolidColorBrush x:Key="ScrollThumbFill" Color="#BFB2A0"/>
-    <SolidColorBrush x:Key="ScrollThumbHover" Color="#9D8D79"/>
-    <SolidColorBrush x:Key="StepBadgeBorder" Color="#AE6409"/>
-    <SolidColorBrush x:Key="EmblemVisor" Color="#342719"/>
-    <SolidColorBrush x:Key="EmblemGlint" Color="#FFF2D6"/>
-    <SolidColorBrush x:Key="DiffNormFg" Color="#235D52"/>
-    <SolidColorBrush x:Key="DiffNormBg" Color="#E5F3EE"/>
-    <SolidColorBrush x:Key="DiffNormBorder" Color="#A5CDC0"/>
-    <SolidColorBrush x:Key="DiffIntFg" Color="#18588B"/>
-    <SolidColorBrush x:Key="DiffIntBg" Color="#E6F2FC"/>
-    <SolidColorBrush x:Key="DiffIntBorder" Color="#A8CBEA"/>
-    <SolidColorBrush x:Key="DiffAdvFg" Color="#805006"/>
-    <SolidColorBrush x:Key="DiffAdvBg" Color="#FCEDD4"/>
-    <SolidColorBrush x:Key="DiffAdvBorder" Color="#DFBC7B"/>
-    <SolidColorBrush x:Key="DiffExpFg" Color="#9A391E"/>
-    <SolidColorBrush x:Key="DiffExpBg" Color="#FCEBE3"/>
-    <SolidColorBrush x:Key="DiffExpBorder" Color="#E5AC98"/>
-    <SolidColorBrush x:Key="DiffMasFg" Color="#9C243A"/>
-    <SolidColorBrush x:Key="DiffMasBg" Color="#FAE7EB"/>
-    <SolidColorBrush x:Key="DiffMasBorder" Color="#DFA1AD"/>
-    <SolidColorBrush x:Key="DiffClickFg" Color="#84216E"/>
-    <SolidColorBrush x:Key="DiffClickBg" Color="#F8E7F5"/>
-    <SolidColorBrush x:Key="DiffClickBorder" Color="#D6A0CB"/>
+    <SolidColorBrush x:Key="ToolTipFill" Color="#FBF7EE"/>
+    <SolidColorBrush x:Key="DangerButtonFill" Color="#F6DFDD"/>
+    <SolidColorBrush x:Key="DangerBorder" Color="#DB9690"/>
+    <SolidColorBrush x:Key="DangerHover" Color="#F0CECB"/>
+    <SolidColorBrush x:Key="DangerPressed" Color="#E8B9B5"/>
+    <SolidColorBrush x:Key="ComboPopupFill" Color="#FBF7EE"/>
+    <SolidColorBrush x:Key="ScrollThumbFill" Color="#B3A38B"/>
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#918169"/>
+    <SolidColorBrush x:Key="StepBadgeBorder" Color="#9E4812"/>
+    <SolidColorBrush x:Key="EmblemVisor" Color="#2A2622"/>
+    <SolidColorBrush x:Key="EmblemGlint" Color="#7DD8F7"/>
+    <SolidColorBrush x:Key="DiffNormFg" Color="#1F594E"/>
+    <SolidColorBrush x:Key="DiffNormBg" Color="#DCEEE7"/>
+    <SolidColorBrush x:Key="DiffNormBorder" Color="#95C2B3"/>
+    <SolidColorBrush x:Key="DiffIntFg" Color="#185485"/>
+    <SolidColorBrush x:Key="DiffIntBg" Color="#DDEBF7"/>
+    <SolidColorBrush x:Key="DiffIntBorder" Color="#99BFE0"/>
+    <SolidColorBrush x:Key="DiffAdvFg" Color="#7A4B04"/>
+    <SolidColorBrush x:Key="DiffAdvBg" Color="#F6E5C6"/>
+    <SolidColorBrush x:Key="DiffAdvBorder" Color="#D4B06E"/>
+    <SolidColorBrush x:Key="DiffExpFg" Color="#94351B"/>
+    <SolidColorBrush x:Key="DiffExpBg" Color="#F7E2D7"/>
+    <SolidColorBrush x:Key="DiffExpBorder" Color="#DBA08A"/>
+    <SolidColorBrush x:Key="DiffMasFg" Color="#962036"/>
+    <SolidColorBrush x:Key="DiffMasBg" Color="#F6DFE4"/>
+    <SolidColorBrush x:Key="DiffMasBorder" Color="#D694A1"/>
+    <SolidColorBrush x:Key="DiffClickFg" Color="#7E1E68"/>
+    <SolidColorBrush x:Key="DiffClickBg" Color="#F3DFF0"/>
+    <SolidColorBrush x:Key="DiffClickBorder" Color="#CCA0C5"/>
 
-    <SolidColorBrush x:Key="TierRedFg" Color="#9C2031"/>
-    <SolidColorBrush x:Key="TierRedBg" Color="#FFE5E8"/>
-    <SolidColorBrush x:Key="TierRedBorder" Color="#EBA1AC"/>
-    <SolidColorBrush x:Key="TierOrangeFg" Color="#953909"/>
-    <SolidColorBrush x:Key="TierOrangeBg" Color="#FCE8D9"/>
-    <SolidColorBrush x:Key="TierOrangeBorder" Color="#EAB28D"/>
-    <SolidColorBrush x:Key="TierYellowFg" Color="#70540C"/>
-    <SolidColorBrush x:Key="TierYellowBg" Color="#FFF3C9"/>
-    <SolidColorBrush x:Key="TierYellowBorder" Color="#DCC377"/>
-    <SolidColorBrush x:Key="TierGreenFg" Color="#315626"/>
-    <SolidColorBrush x:Key="TierGreenBg" Color="#EDF5D8"/>
-    <SolidColorBrush x:Key="TierGreenBorder" Color="#ABC590"/>
-    <SolidColorBrush x:Key="TierReliableFg" Color="#0F5A96"/>
-    <SolidColorBrush x:Key="TierReliableBg" Color="#E4F3FF"/>
-    <SolidColorBrush x:Key="TierReliableBorder" Color="#7BB8E6"/>
+    <SolidColorBrush x:Key="TierRedFg" Color="#961D2D"/>
+    <SolidColorBrush x:Key="TierRedBg" Color="#FADCE0"/>
+    <SolidColorBrush x:Key="TierRedBorder" Color="#DF949F"/>
+    <SolidColorBrush x:Key="TierOrangeFg" Color="#8F3608"/>
+    <SolidColorBrush x:Key="TierOrangeBg" Color="#F7E0CE"/>
+    <SolidColorBrush x:Key="TierOrangeBorder" Color="#DFA67E"/>
+    <SolidColorBrush x:Key="TierYellowFg" Color="#6B4F08"/>
+    <SolidColorBrush x:Key="TierYellowBg" Color="#F7EABC"/>
+    <SolidColorBrush x:Key="TierYellowBorder" Color="#D1B768"/>
+    <SolidColorBrush x:Key="TierGreenFg" Color="#2C5221"/>
+    <SolidColorBrush x:Key="TierGreenBg" Color="#E3EED0"/>
+    <SolidColorBrush x:Key="TierGreenBorder" Color="#9CBA82"/>
+    <SolidColorBrush x:Key="TierReliableFg" Color="#0E558F"/>
+    <SolidColorBrush x:Key="TierReliableBg" Color="#DCECF9"/>
+    <SolidColorBrush x:Key="TierReliableBorder" Color="#72AFDE"/>
 
-    <!-- Mann Co. hazard stripe band (amber / soot diagonal) -->
+    <!-- Mann Co. hazard stripe band (copper-amber / iron charcoal diagonal) -->
     <LinearGradientBrush x:Key="HazardStripe" MappingMode="Absolute" SpreadMethod="Repeat"
-                         StartPoint="0,0" EndPoint="9,9">
-        <GradientStop Color="#C77610" Offset="0"/>
-        <GradientStop Color="#C77610" Offset="0.5"/>
-        <GradientStop Color="#3C3026" Offset="0.5"/>
-        <GradientStop Color="#3C3026" Offset="1"/>
+                         StartPoint="0,0" EndPoint="12,12">
+        <GradientStop Color="#C96A24" Offset="0"/>
+        <GradientStop Color="#C96A24" Offset="0.5"/>
+        <GradientStop Color="#302B26" Offset="0.5"/>
+        <GradientStop Color="#302B26" Offset="1"/>
     </LinearGradientBrush>
 
-    <!-- Brushed steel header plate -->
+    <!-- Vintage dossier header plate -->
     <LinearGradientBrush x:Key="SteelPlate" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#FCFAF4" Offset="0"/>
-        <GradientStop Color="#EFE9DE" Offset="1"/>
+        <GradientStop Color="#F4EDE0" Offset="0"/>
+        <GradientStop Color="#E3D8C3" Offset="1"/>
     </LinearGradientBrush>
 
-    <!-- Vector emblem: gear ring around a robot visor (matches app.ico) -->
+    <!-- Vector emblem: Mann Co. gear ring around a robot visor -->
     <DrawingImage x:Key="MvmEmblem">
         <DrawingImage.Drawing>
             <DrawingGroup>
                 <GeometryDrawing Brush="{StaticResource ToolTipFill}">
                     <GeometryDrawing.Pen><Pen Brush="{StaticResource BorderStrong}" Thickness="1"/></GeometryDrawing.Pen>
-                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0.5,0.5,39,39" RadiusX="9" RadiusY="9"/></GeometryDrawing.Geometry>
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0.5,0.5,39,39" RadiusX="6" RadiusY="6"/></GeometryDrawing.Geometry>
                 </GeometryDrawing>
                 <GeometryDrawing Brush="{StaticResource Accent}"
                                  Geometry="M16.28,8.56 L16.78,4.72 L23.22,4.72 L23.72,8.56 L25.88,9.46 L28.95,7.10 L33.50,11.65 L31.14,14.72 L32.04,16.88 L35.88,17.38 L35.88,23.82 L32.04,24.32 L31.14,26.48 L33.50,29.55 L28.95,34.10 L25.88,31.74 L23.72,32.64 L23.22,36.48 L16.78,36.48 L16.28,32.64 L14.12,31.74 L11.05,34.10 L6.50,29.55 L8.86,26.48 L7.96,24.32 L4.12,23.82 L4.12,17.38 L7.96,16.88 L8.86,14.72 L6.50,11.65 L11.05,7.10 L14.12,9.46 Z"/>
@@ -117,7 +121,7 @@
                     <GeometryDrawing.Geometry><EllipseGeometry Center="20,20.6" RadiusX="8.4" RadiusY="8.4"/></GeometryDrawing.Geometry>
                 </GeometryDrawing>
                 <GeometryDrawing Brush="{StaticResource EmblemGlint}">
-                    <GeometryDrawing.Geometry><RectangleGeometry Rect="13.8,18.8,12.4,3.6" RadiusX="1.8" RadiusY="1.8"/></GeometryDrawing.Geometry>
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="13.8,18.8,12.4,3.6" RadiusX="1.2" RadiusY="1.2"/></GeometryDrawing.Geometry>
                 </GeometryDrawing>
             </DrawingGroup>
         </DrawingImage.Drawing>

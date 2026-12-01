@@ -49,8 +49,11 @@ function statistics(player) {
     metric('负面涉及对局', player.distinctNegativeMatches));
 }
 
-function voteEditor(detail, update) {
+function voteEditor(detail, user, update) {
   const { player, ownVote } = detail;
+  if (user?.steamId64 && user.steamId64 === player.steamId64) {
+    return node('p', { class: 'muted' }, '不能评价本人自己的 Steam 账号。');
+  }
   const selectedDirection = ownVote?.direction || 'Positive';
   const expires = node('select', { name: 'expiresInDays' }, [
     ['0', '永久'], ['30', '30 天'], ['90', '90 天'], ['180', '180 天']
@@ -175,7 +178,7 @@ export async function workbench(target, { signal, user }) {
     node('p', { class: 'muted small' }, detail.ownVote ?
       '我的评价 · ' + directionLabel[detail.ownVote.direction] + ' · ' + statusLabel[detail.ownVote.status] +
         (detail.ownVote.expiresAt ? ' · 截至 ' + date(detail.ownVote.expiresAt) : '') : '我还没有评价过这名玩家。'),
-    voteEditor(detail, async () => {
+    voteEditor(detail, user, async () => {
       await loadList();
       if (selected === steamId && !signal.aborted) await choose(steamId);
     }));

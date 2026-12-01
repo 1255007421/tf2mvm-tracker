@@ -129,7 +129,7 @@ namespace Tf2MvmTracker
                     RosterPage.Current => _match is { } match ? _storage.ReadCurrentPlayers(match, steamFriends) : [],
                     RosterPage.History => _storage.ReadPlayers(steamFriends),
                     RosterPage.Daily => ReadDailyPage(steamFriends),
-                    RosterPage.Ratings => _storage.ReadRatedTeammates(steamFriends),
+                    RosterPage.Ratings => _storage.ReadRatedTeammates(steamFriends, GetOwnSteamIds()),
                     _ => throw new ArgumentOutOfRangeException()
                 };
             }

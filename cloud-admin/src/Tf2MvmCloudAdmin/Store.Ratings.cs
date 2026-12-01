@@ -25,7 +25,8 @@ internal sealed partial class Store
         {
             var map = Input.Text(entry?.Map, 128);
             if (entry is null || entry.SeenAt is not { } seen || !Input.IsSteamId(entry.SteamId64) ||
-                entry.SteamId64 == request.ReporterSteamId64 || !map.StartsWith("mvm_", StringComparison.OrdinalIgnoreCase))
+                entry.SteamId64 == request.ReporterSteamId64 || actor.SteamId64 == entry.SteamId64 ||
+                !map.StartsWith("mvm_", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             RecordSighting(db, actor, request.ReporterSteamId64, entry, map, seen.ToUnixTimeMilliseconds(), affected, automatic);
@@ -148,6 +149,8 @@ internal sealed partial class Store
         var steamId = request.SteamId64;
         if (!Input.IsSteamId(steamId))
             throw new ApiFailure(400, "请输入有效的 SteamID64。");
+        if (actor.SteamId64 == steamId)
+            throw new ApiFailure(400, "不能评价本人自己的 Steam 账号。");
         if (request.Direction is not { } direction)
             throw new ApiFailure(400, "请选择正面或负面评价。");
 
@@ -402,7 +405,8 @@ internal sealed partial class Store
             LEFT JOIN votes v ON v.steam_id = p.steam_id AND v.revoked = 0 AND v.expired_processed = 0
                 AND (v.expires_at IS NULL OR v.expires_at > $now)
                 AND EXISTS (SELECT 1 FROM accounts voter WHERE voter.id = v.account_id
-                    AND voter.is_disabled = 0 AND (voter.roles & $roles) != 0)
+                    AND voter.is_disabled = 0 AND (voter.roles & $roles) != 0
+                    AND (voter.steam_id IS NULL OR voter.steam_id <> v.steam_id))
             LEFT JOIN accounts a ON a.id = v.account_id
             LEFT JOIN sightings context ON context.id = v.sighting_id
             WHERE (v.account_id IS NOT NULL OR p.override_tier IS NOT NULL)

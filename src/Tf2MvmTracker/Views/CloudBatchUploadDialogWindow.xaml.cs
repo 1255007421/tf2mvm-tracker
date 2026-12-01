@@ -24,9 +24,13 @@ public partial class CloudBatchUploadDialogWindow : Window
     internal int Pending => _votes.Length - Submitted;
 
     internal CloudBatchUploadDialogWindow(IReadOnlyList<LocalRating> ratings, CloudClientIdentity identity,
-        CloudTierSyncService cloud, string serverUrl, string apiToken, CancellationToken lifetime)
+        CloudTierSyncService cloud, string serverUrl, string apiToken, CancellationToken lifetime,
+        IReadOnlySet<long>? excludedSteamIds = null)
     {
-        _ratings = ratings;
+        var blocked = excludedSteamIds is null ? new HashSet<long>() : new HashSet<long>(excludedSteamIds);
+        if (identity.SteamId64 is { } boundId)
+            blocked.Add(boundId);
+        _ratings = blocked.Count == 0 ? ratings : ratings.Where(r => !blocked.Contains(r.SteamId64)).ToArray();
         _cloud = cloud;
         _serverUrl = serverUrl;
         _apiToken = apiToken;

@@ -153,8 +153,9 @@ internal sealed class CloudTierSyncService
     }
 
     internal static CloudVoteRequest[] MapLocalRatingsToCloudVotes(IEnumerable<LocalRating> ratings,
-        IReadOnlySet<PlayerTier> selectedTiers, int negativeObservationDays) =>
-        ratings.Where(rating => PlayerTierHelper.IsLocalTier(rating.Tier) && selectedTiers.Contains(rating.Tier))
+        IReadOnlySet<PlayerTier> selectedTiers, int negativeObservationDays, IReadOnlySet<long>? excludedSteamIds = null) =>
+        ratings.Where(rating => PlayerTierHelper.IsLocalTier(rating.Tier) && selectedTiers.Contains(rating.Tier)
+                && (excludedSteamIds is null || !excludedSteamIds.Contains(rating.SteamId64)))
             .Select(rating => rating.Tier == PlayerTier.Green
                 ? new CloudVoteRequest(rating.SteamId64, rating.Nickname, CloudVoteDirection.Positive, rating.Reason, null)
                 : new CloudVoteRequest(rating.SteamId64, rating.Nickname, CloudVoteDirection.Negative, rating.Reason, negativeObservationDays))

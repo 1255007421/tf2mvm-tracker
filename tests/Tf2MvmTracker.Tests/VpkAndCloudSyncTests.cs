@@ -554,5 +554,37 @@ public sealed class VpkAndCloudSyncTests : IDisposable
         return vpk.ToArray();
     }
 
+    [Fact]
+    public void ExcludesOwnSteamIdsFromRatedTeammatesAndCloudBatchMapping()
+    {
+        var storage = new StorageService(Path.Combine(_directory, "self-filter.db"));
+        var ownLocal = SteamIdentity.BaseId + 77;
+        var ownCloud = SteamIdentity.BaseId + 88;
+        var teammate = SteamIdentity.BaseId + 99;
+        var now = DateTimeOffset.UtcNow;
+
+        storage.ReplaceCloudRatings(3, now, [
+            new(ownLocal, "本人本地号", PlayerTier.Red, "别人对我的评价", 0, 8, -8, 3, now),
+            new(ownCloud, "本人云端号", PlayerTier.Yellow, "观察中", 0, 3, -3, 1, now),
+            new(teammate, "真实队友", PlayerTier.Green, "配合很好", 3, 0, 3, 1, now)
+        ]);
+        storage.UpsertLocalRating(ownLocal, "本人本地号", PlayerTier.Green, "试图给自己刷绿");
+        storage.UpsertLocalRating(teammate, "真实队友", PlayerTier.Orange, "挂机");
+
+        var excluded = new HashSet<long> { ownLocal, ownCloud };
+        var visible = storage.ReadRatedTeammates(excludedSteamIds: excluded);
+        var single = Assert.Single(visible);
+        Assert.Equal(teammate, single.SteamId64);
+
+        var mapped = CloudTierSyncService.MapLocalRatingsToCloudVotes(
+            storage.ReadLocalRatings(),
+            new HashSet<PlayerTier> { PlayerTier.Red, PlayerTier.Orange, PlayerTier.Yellow, PlayerTier.Green },
+            negativeObservationDays: 30,
+            excludedSteamIds: excluded);
+        var vote = Assert.Single(mapped);
+        Assert.Equal(teammate, vote.SteamId64);
+        Assert.Equal(CloudVoteDirection.Negative, vote.Direction);
+    }
+
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 }
