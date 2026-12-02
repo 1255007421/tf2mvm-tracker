@@ -31,13 +31,15 @@ public sealed class SessionTracker(StorageService storage)
 
     private sealed class ActiveMatch(string server, string map, DateTimeOffset startedAt, string mission, bool mayResume)
     {
-        public string Server { get; } = server;
+        public string Server { get; set; } = server;
+        public HashSet<string> ServerKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
         public string Map { get; } = map;
         public DateTimeOffset StartedAt { get; set; } = startedAt;
         public DateTimeOffset LastSeenAt { get; set; } = startedAt;
         public DateTimeOffset? LastPersistedAt { get; set; }
         public string Mission { get; set; } = mission;
         public string Hostname { get; set; } = "";
+        public string HostnameKey { get; set; } = "";
         public bool MayResume { get; set; } = mayResume;
         public long? Id { get; set; }
         public int? Wave { get; set; }
@@ -149,18 +151,23 @@ public sealed class SessionTracker(StorageService storage)
             }
 
             var hostname = snapshot.Hostname.Trim();
-            var address = snapshot.Address.Trim();
-            var server = address.Length > 0 ? address.ToUpperInvariant() : HostnameKey(hostname);
+            var hostnameKey = HostnameKey(hostname);
+            var address = snapshot.Address.Trim().ToUpperInvariant();
+            var serverKeys = snapshot.ServerAliases.Append(address).Select(key => key.Trim().ToUpperInvariant())
+                .Where(ServerIdentity.IsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var server = serverKeys.Contains(address) ? address : serverKeys.FirstOrDefault() ?? hostnameKey;
             var map = snapshot.Map.ToLowerInvariant();
             var (wave, total) = ExtractWave(hostname);
-            if (_active is { } previous && (previous.Server != server || previous.Map != map ||
-                (previous.WaveTotal is { } oldTotal && total is { } newTotal && oldTotal != newTotal)))
+            if (_active is { } previous && (previous.Map != map ||
+                (previous.WaveTotal is { } oldTotal && total is { } newTotal && oldTotal != newTotal) ||
+                !ServerIdentity.Matches(previous.ServerKeys, previous.HostnameKey, serverKeys, hostnameKey)))
             {
                 CloseActiveSession();
                 OpenBoundary();
             }
 
             var match = _active ??= new ActiveMatch(server, map, observedAt, _pendingMission, _mayResume);
+            match.ServerKeys.UnionWith(serverKeys);
             _mayResume = false;
             _pendingMission = "";
             if (observedAt < match.StartedAt)
@@ -170,6 +177,8 @@ public sealed class SessionTracker(StorageService storage)
                 match.LastSeenAt = observedAt;
                 if (hostname.Length > 0)
                     match.Hostname = hostname;
+                if (hostnameKey.Length > 0)
+                    match.HostnameKey = hostnameKey;
                 match.Wave = wave ?? match.Wave;
                 match.WaveTotal = total ?? match.WaveTotal;
                 match.WaitingForWave = total is null && WaitingForWavePattern.IsMatch(hostname);
@@ -228,18 +237,15 @@ public sealed class SessionTracker(StorageService storage)
         var id = match.Id;
         var startedAt = match.StartedAt;
         var mission = match.MissionDisplayValue;
-        var resuming = false;
-        if (id is null && match.MayResume)
+        var server = match.Server;
+        var resume = id is null && match.MayResume ? FindResume(transaction, match) : null;
+        if (resume is { } session)
         {
-            var resume = FindResume(transaction, match);
-            if (resume is { } session)
-            {
-                id = session.Id;
-                resuming = true;
-                startedAt = session.StartedAt;
-                if (match.Mission.Length == 0 && session.Mission.Length > 0)
-                    mission = session.Mission;
-            }
+            id = session.Id;
+            server = session.Server;
+            startedAt = session.StartedAt;
+            if (match.Mission.Length == 0 && session.Mission.Length > 0)
+                mission = session.Mission;
         }
 
         if (id is null && !qualifies)
@@ -251,7 +257,7 @@ public sealed class SessionTracker(StorageService storage)
             using var insert = Command(transaction, """
                 INSERT INTO sessions (server_key, map, started_at, last_seen_at, mission, hostname, is_closed)
                 VALUES ($server, $map, $start, $now, $mission, $hostname, $closed) RETURNING id;
-                """, ("$server", match.Server), ("$map", match.Map), ("$start", startedAt.ToUnixTimeMilliseconds()),
+                """, ("$server", server), ("$map", match.Map), ("$start", startedAt.ToUnixTimeMilliseconds()),
                 ("$now", now), ("$mission", mission), ("$hostname", match.Hostname), ("$closed", closing));
             id = (long)insert.ExecuteScalar()!;
         }
@@ -263,12 +269,12 @@ public sealed class SessionTracker(StorageService storage)
                     mission = CASE WHEN $force OR mission = '' OR (mission = $fallback AND $explicit)
                                    THEN $mission ELSE mission END,
                     hostname = CASE WHEN $now >= last_seen_at AND $hostname <> '' THEN $hostname ELSE hostname END,
-                    is_closed = MAX(is_closed, $closed), server_key = $server
-                WHERE id = $id AND map = $map AND (server_key = $server OR $resuming);
+                    is_closed = MAX(is_closed, $closed)
+                WHERE id = $id AND map = $map AND server_key = $server;
                 """, ("$start", startedAt.ToUnixTimeMilliseconds()), ("$now", now), ("$force", forceMission),
                 ("$explicit", match.Mission.Length > 0), ("$fallback", match.WaveTotal is { } total ? $"{total} 波任务" : ""),
                 ("$mission", mission), ("$hostname", match.Hostname), ("$id", id.Value), ("$closed", closing),
-                ("$server", match.Server), ("$map", match.Map), ("$resuming", resuming));
+                ("$server", server), ("$map", match.Map));
             if (update.ExecuteNonQuery() == 0)
             {
                 // A previously deleted final member may have caused this session to be pruned.
@@ -281,6 +287,15 @@ public sealed class SessionTracker(StorageService storage)
             }
         }
 
+        foreach (var key in match.ServerKeys)
+        {
+            using var insert = Command(transaction, """
+                INSERT INTO session_server_keys (session_id, server_key) VALUES ($id, $key)
+                ON CONFLICT(session_id, server_key) DO NOTHING;
+                """, ("$id", id.Value), ("$key", key));
+            insert.ExecuteNonQuery();
+        }
+
         var changed = match.Id is null || forceMission || match.LastSeenAt > match.LastPersistedAt;
         var players = match.Id is null ? match.Seen.Values.AsEnumerable() : roster;
         foreach (var player in players)
@@ -288,6 +303,9 @@ public sealed class SessionTracker(StorageService storage)
 
         transaction.Commit();
         match.Id = id;
+        match.Server = server;
+        if (resume is { } resumed)
+            match.ServerKeys.UnionWith(resumed.ServerKeys);
         match.StartedAt = startedAt;
         match.LastPersistedAt = match.LastSeenAt;
         match.Mission = mission;
@@ -296,27 +314,39 @@ public sealed class SessionTracker(StorageService storage)
         return changed;
     }
 
-    private static (long Id, DateTimeOffset StartedAt, string Mission)? FindResume(SqliteTransaction transaction, ActiveMatch match)
+    private static (long Id, DateTimeOffset StartedAt, string Mission, string Server, HashSet<string> ServerKeys)?
+        FindResume(SqliteTransaction transaction, ActiveMatch match)
     {
         using var command = Command(transaction, """
-            SELECT s.id, s.server_key, s.map, s.started_at, s.last_seen_at, s.hostname, s.mission, s.is_closed
+            SELECT s.id, s.server_key, s.map, s.started_at, s.last_seen_at, s.hostname, s.mission, s.is_closed,
+                COALESCE((SELECT group_concat(k.server_key, ' ') FROM session_server_keys k WHERE k.session_id = s.id), '')
             FROM sessions s WHERE EXISTS (SELECT 1 FROM session_players sp WHERE sp.session_id = s.id)
             ORDER BY s.id DESC LIMIT 1;
             """);
         using var reader = command.ExecuteReader();
-        if (reader.Read() && !reader.GetBoolean(7) && reader.GetString(2) == match.Map &&
-            (reader.GetString(1) == match.Server || HostnameKey(reader.GetString(1)) == match.Server))
+        if (reader.Read() && !reader.GetBoolean(7) && reader.GetString(2) == match.Map)
         {
+            var oldServer = reader.GetString(1);
+            var oldHostname = reader.GetString(5);
+            var oldHostnameKey = HostnameKey(oldHostname);
+            var oldKeys = reader.GetString(8).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (ServerIdentity.IsKey(oldServer))
+                oldKeys.Add(oldServer);
+            else if (oldHostnameKey.Length == 0)
+                oldHostnameKey = HostnameKey(oldServer);
+
             var lastSeen = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(4));
-            var oldTotal = ExtractWaveTotal(reader.GetString(5));
+            var oldTotal = ExtractWaveTotal(oldHostname);
             var oldMission = reader.GetString(6);
             if ((match.StartedAt - lastSeen).Duration() <= OfflineGracePeriod &&
                 (oldTotal is null || match.WaveTotal is null || oldTotal == match.WaveTotal) &&
                 (match.Mission.Length == 0 || oldMission.Length == 0 || oldMission == match.Mission ||
-                    (oldTotal is { } total && oldMission == $"{total} 波任务")))
+                    (oldTotal is { } total && oldMission == $"{total} 波任务")) &&
+                ServerIdentity.Matches(oldKeys, oldHostnameKey, match.ServerKeys, match.HostnameKey))
             {
                 var start = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3));
-                return (reader.GetInt64(0), start < match.StartedAt ? start : match.StartedAt, oldMission);
+                return (reader.GetInt64(0), start < match.StartedAt ? start : match.StartedAt, oldMission, oldServer, oldKeys);
             }
         }
 

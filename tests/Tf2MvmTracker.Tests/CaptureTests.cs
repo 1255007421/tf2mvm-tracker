@@ -287,6 +287,42 @@ public sealed class CaptureTests
         }
     }
 
+    [Theory]
+    [InlineData("Map:")]
+    [InlineData("map:")]
+    public void LogDistinguishesLateStatusMapFromStandaloneMapLoad(string mapField)
+    {
+        var directory = Directory.CreateTempSubdirectory("tf2-mvm-status-map-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "console.log");
+            File.WriteAllText(path, "");
+            var watcher = new ConsoleLogWatcher(path);
+            var now = DateTimeOffset.UtcNow;
+            watcher.PollWithEvents(now);
+            File.AppendAllText(path, $"""
+                hostname: MvM
+                # userid name uniqueid connected ping loss state
+                # 12 "自己" [U:1:9001] 05:10 28 0 active
+                Map: mvm_mannworks at: 0 x, 0 y, 0 z
+                # 240 "新队友" [U:1:9002] 05:40 23 0 active
+                {mapField} mvm_decoy
+                """ + "\n");
+
+            Assert.Collection(watcher.PollWithEvents(now.AddSeconds(1)).Observations,
+                item =>
+                {
+                    Assert.Equal("mvm_mannworks", item.Snapshot?.Map);
+                    Assert.Equal(2, item.Snapshot!.Players.Count);
+                },
+                item => Assert.Equal(ConsoleEventKind.MapLoaded, item.Kind));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void RconHeartbeatSharesEventScheduleAndStopsOutsideMatch()
     {

@@ -20,23 +20,19 @@ internal sealed partial class UpdateService
     private const int LiteSizeLimit = 15 * 1024 * 1024;
     private const long MaximumAssetBytes = 512L * 1024 * 1024;
     private const string ExecutableName = "Tf2MvmTracker.exe";
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = Timeout.InfiniteTimeSpan
-    };
-
-    private readonly HttpClient _client;
+    private readonly ProxyFallbackClient _http;
     private readonly string? _processPath;
     private readonly string _updatesDirectory;
 
-    public UpdateService() : this(SharedClient, Environment.ProcessPath,
+    public UpdateService() : this(null, Environment.ProcessPath,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tf2MvmTracker", "updates"))
     {
     }
 
-    internal UpdateService(HttpClient client, string? processPath, string updatesDirectory)
+    internal UpdateService(HttpClient? client, string? processPath, string updatesDirectory,
+        HttpClient? directClient = null, IWebProxy? proxy = null)
     {
-        _client = client;
+        _http = new(client, directClient, proxy);
         _processPath = processPath;
         _updatesDirectory = updatesDirectory;
     }
@@ -236,9 +232,7 @@ internal sealed partial class UpdateService
                 throw new InvalidDataException("GitHub 返回了无法识别的版本号。");
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.UserAgent.ParseAdd($"Tf2MvmTracker/{agentVersion}");
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            using var response = await _http.SendAsync(() => CreateRequest(url, agentVersion, githubApi: false), ct)
                 .ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
                 or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect
@@ -341,16 +335,12 @@ internal sealed partial class UpdateService
 
     private async Task<HttpResponseMessage> GetAsync(Uri url, string version, bool githubApi, CancellationToken ct)
     {
+        var agentVersion = TryParseVersion(version, out _) ? version.Trim() : "unknown";
         for (var redirects = 0; redirects <= 5; redirects++)
         {
             if (!IsGitHubUri(url))
                 throw new InvalidDataException("GitHub 将更新请求重定向到了不受信任的地址。");
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            var agentVersion = TryParseVersion(version, out _) ? version.Trim() : "unknown";
-            request.Headers.UserAgent.ParseAdd($"Tf2MvmTracker/{agentVersion}");
-            if (githubApi)
-                request.Headers.Accept.ParseAdd("application/vnd.github+json");
-            var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var response = await _http.SendAsync(() => CreateRequest(url, agentVersion, githubApi), ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
                 return response;
             using (response)
@@ -366,6 +356,15 @@ internal sealed partial class UpdateService
             }
         }
         throw new HttpRequestException("GitHub 更新请求跳转次数过多。");
+    }
+
+    private static HttpRequestMessage CreateRequest(Uri url, string agentVersion, bool githubApi)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd($"Tf2MvmTracker/{agentVersion}");
+        if (githubApi)
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        return request;
     }
 
     private static bool IsGitHubUri(Uri uri)

@@ -36,6 +36,11 @@ public sealed partial class StorageService
                 steamid64 INTEGER NOT NULL REFERENCES players(steamid64),
                 PRIMARY KEY (session_id, steamid64)
             );
+            CREATE TABLE IF NOT EXISTS session_server_keys (
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                server_key TEXT NOT NULL,
+                PRIMARY KEY (session_id, server_key)
+            );
             CREATE INDEX IF NOT EXISTS session_players_by_player ON session_players(steamid64, session_id);
             """;
         command.ExecuteNonQuery();

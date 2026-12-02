@@ -216,6 +216,49 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RetriesAProxyTunnelFailureWithAFreshDirectRequest()
+    {
+        HttpRequestMessage? failedRequest = null;
+        var attempts = new List<string>();
+        using var primary = new HttpClient(new StubHandler(request =>
+        {
+            failedRequest = request;
+            attempts.Add("proxy");
+            throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "Proxy tunnel failed", null,
+                HttpStatusCode.BadGateway);
+        }));
+        using var direct = new HttpClient(new StubHandler(request =>
+        {
+            attempts.Add("direct");
+            Assert.NotSame(failedRequest, request);
+            Assert.Equal(UpdateService.ReleaseApi, request.RequestUri!.AbsoluteUri);
+            Assert.Equal("Tf2MvmTracker/2.1.3", request.Headers.UserAgent.ToString());
+            Assert.Equal("application/vnd.github+json", request.Headers.Accept.ToString());
+            return new(HttpStatusCode.OK) { Content = new StringContent("""{"tag_name":"v2.1.4"}""") };
+        }));
+        var service = new UpdateService(primary, null, Path.Combine(_directory, "updates"), direct,
+            new WebProxy("http://127.0.0.1:7897"));
+
+        var update = Assert.IsType<UpdateInfo>(await service.CheckForUpdatesAsync("2.1.3", CancellationToken.None));
+
+        Assert.Equal("v2.1.4", update.Tag);
+        Assert.Equal(new[] { "proxy", "direct" }, attempts);
+    }
+
+    [Fact]
+    public async Task LeavesConnectionFailuresUnretriedWhenTheDestinationBypassesTheProxy()
+    {
+        var error = new HttpRequestException(HttpRequestError.ConnectionError, "Connection failed");
+        using var primary = new HttpClient(new StubHandler(_ => throw error));
+        using var direct = new HttpClient(new StubHandler(_ => throw new InvalidOperationException("Unexpected direct request")));
+        var proxy = new WebProxy("http://127.0.0.1:7897") { BypassList = [@"^https://api\.github\.com$"] };
+        var service = new UpdateService(primary, null, Path.Combine(_directory, "updates"), direct, proxy);
+
+        Assert.Same(error, await Assert.ThrowsAsync<HttpRequestException>(() =>
+            service.CheckForUpdatesAsync("2.1.3", CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task StagesOnlyTheExecutableFromAVerifiedZipDownload()
     {
         var zip = CreateZip(("win-x64/Tf2MvmTracker.exe", ExecutableBytes), ("notes.txt", [1]));

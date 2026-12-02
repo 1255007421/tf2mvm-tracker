@@ -212,12 +212,11 @@ public sealed class ConsoleLogWatcher(string logPath)
             if (!_skipLine)
             {
                 var text = Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length);
-                var statusHeader = _parser.ReadingStatusHeader;
-                if (_parser.PushLine(text) is { } snapshot)
+                if (_parser.PushLine(text, out var statusMap) is { } snapshot)
                     observations.Add(new(Snapshot: snapshot));
                 var kind = ClassifyLine(text, out var completed, out var started);
                 var line = StatusParser.StripTimestamp(text);
-                if (kind != ConsoleEventKind.None && !(statusHeader && MapLine.IsMatch(line)))
+                if (kind != ConsoleEventKind.None && !(statusMap && MapLine.IsMatch(line)))
                     observations.Add(new(kind, CompletedMission: completed, StartedMission: started,
                         Completed: kind == ConsoleEventKind.MissionChanged && CompletedMissionLine.IsMatch(line)));
             }

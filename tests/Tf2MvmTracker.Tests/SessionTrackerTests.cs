@@ -99,6 +99,83 @@ public sealed class SessionTrackerTests : IDisposable
     }
 
     [Fact]
+    public void MissingSteamIdKeepsTheCurrentMatchAndDoesNotRepeatRiskAlerts()
+    {
+        const string maskedAddress = "?.?.?.?:? (public IP from Steam: 124.221.61.195)";
+        const string steamIdLine = "\nsteamid : [G:1:16619729]";
+        var roster = StatusParserTests.Roster.Replace("测试服务器", "[好时光服务器] 回合[4/6]")
+            .Replace("192.0.2.10:27015 (public ip: 192.0.2.10)", maskedAddress + steamIdLine);
+        var complete = Assert.IsType<StatusSnapshot>(StatusParser.Parse(roster));
+        var missingSteamId = Assert.IsType<StatusSnapshot>(StatusParser.Parse(roster.Replace(steamIdLine, "")
+            .Replace("回合[4/6]", "回合[5/6]")));
+        Assert.Equal("[G:1:16619729]", complete.Address);
+        Assert.Equal("124.221.61.195", missingSteamId.Address);
+
+        var tracker = new SessionTracker(OpenStorage());
+        var alerts = new MatchAlertService();
+        var config = new AppConfig();
+        var ratings = new Dictionary<long, PlayerRatingSummary>
+        {
+            [TeammateId] = new(new(TeammateId, "队友", PlayerTier.Red, "测试", Start, Start), null)
+        };
+        tracker.Record(complete, OwnId, Start);
+        var first = Assert.IsType<CurrentMatch>(tracker.Current);
+        Assert.NotNull(first.SessionId);
+        Assert.Single(alerts.Evaluate(first, ratings, config).Notifications);
+
+        tracker.Record(missingSteamId, OwnId, Start.AddMinutes(1));
+        AssertSameMatch(5);
+        tracker.Record(complete with { Hostname = "[好时光服务器] 回合[6/6]" }, OwnId, Start.AddMinutes(2));
+        AssertSameMatch(6);
+        AssertSingleSessionAndMembership();
+
+        void AssertSameMatch(int wave)
+        {
+            var current = Assert.IsType<CurrentMatch>(tracker.Current);
+            Assert.Equal(first.StartedAt, current.StartedAt);
+            Assert.Equal(first.SessionId, current.SessionId);
+            Assert.Equal(first.ServerKey, current.ServerKey);
+            Assert.Equal(wave, current.Wave);
+            Assert.Empty(alerts.Evaluate(current, ratings, config).Notifications);
+        }
+    }
+
+    [Fact]
+    public void SameHostnameBridgesUnrelatedKeyTypesAndLearnedAliasResumesAfterRestart()
+    {
+        var tracker = new SessionTracker(OpenStorage());
+        tracker.Record(Snapshot(address: "[G:1:16619729]", hostname: "[好时光服务器] Wave 4/6"), OwnId, Start);
+        var first = Assert.IsType<CurrentMatch>(tracker.Current);
+        var ipOnly = Snapshot(address: "124.221.61.195", hostname: "[好时光服务器] Wave 5/6");
+        tracker.Record(ipOnly, OwnId, Start.AddMinutes(1));
+        Assert.Equal(first.SessionId, tracker.Current?.SessionId);
+
+        var restarted = new SessionTracker(OpenStorage());
+        restarted.Record(ipOnly with { Hostname = "Renamed server Wave 6/6" }, OwnId, Start.AddMinutes(2));
+        Assert.Equal(first.SessionId, restarted.Current?.SessionId);
+        Assert.Equal(Start, restarted.Current?.StartedAt);
+        Assert.Equal(first.ServerKey, restarted.Current?.ServerKey);
+        AssertSingleSessionAndMembership();
+    }
+
+    [Theory]
+    [InlineData("[G:1:16619729]", "[G:1:16619730]")]
+    [InlineData("124.221.61.195:27015", "124.221.61.195:27016")]
+    public void SharedHostnameAndPublicIpDoNotMergeDifferentServers(string firstAddress, string secondAddress)
+    {
+        var tracker = new SessionTracker(OpenStorage());
+        var snapshot = Snapshot(address: firstAddress, hostname: "Shared hostname Wave 4/6") with
+        {
+            ServerAliases = ["124.221.61.195"]
+        };
+        tracker.Record(snapshot, OwnId, Start);
+        tracker.Record(snapshot with { Address = secondAddress }, OwnId, Start.AddMinutes(1));
+
+        Assert.Equal(Start.AddMinutes(1), tracker.Current?.StartedAt);
+        AssertDatabaseCounts(2, 2);
+    }
+
+    [Fact]
     public void WaitingHostnameWithoutAddressPreservesMatchAndDoesNotUseUnknownWaveTimer()
     {
         var storage = OpenStorage();

@@ -11,6 +11,7 @@ public sealed class StatusParser
     private static readonly Regex MapName = new(@"^[\w-]+", RegexOptions.CultureInvariant);
     private static readonly Regex MapLocation = new(
         @"^(?:(?:workshop[/\\])|(?:maps[/\\]))*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex MapCoordinates = new(@"\s+at:\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex PublicIp = new(
         @"\(public\s+ip(?:\s+from\s+steam)?\s*:\s*(?<ip>[^\s)]+)\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -27,10 +28,11 @@ public sealed class StatusParser
     private string? _publicIp;
     private string? _serverSteamId;
     private string? _map;
-    private bool _rosterStarted;
+    private bool _hasRosterHeader;
+    private readonly HashSet<string> _serverKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<long, StatusPlayer> _players = new();
 
-    internal bool ReadingStatusHeader => _hostname is not null && !_rosterStarted;
+    internal bool ReadingStatusHeader => _hostname is not null && !_hasRosterHeader;
 
     internal static string StripTimestamp(string rawLine) => Timestamp.Replace(rawLine, "", 1).Trim();
 
@@ -44,63 +46,82 @@ public sealed class StatusParser
         return parser.Finish() ?? snapshot;
     }
 
-    public StatusSnapshot? PushLine(string rawLine)
+    public StatusSnapshot? PushLine(string rawLine) => PushLine(rawLine, out _);
+
+    internal StatusSnapshot? PushLine(string rawLine, out bool statusMap)
     {
+        statusMap = false;
         var line = StripTimestamp(rawLine);
         var separator = line.IndexOf(':');
         var field = separator < 0 ? "" : line[..separator].Trim().ToLowerInvariant();
 
-        if (field == "hostname")
-        {
-            var previous = Finish();
-            _hostname = line[(separator + 1)..].Trim();
-            return previous;
-        }
-
-        if (_hostname is null)
-            return null;
-
-        if (_rosterStarted)
-        {
-            if (!OtherRow.IsMatch(line))
-                return Finish();
-
-            var row = PlayerRow.Match(line);
-            if (!row.Success)
-                return null;
-
-            var nickname = row.Groups["nickname"].Value;
-            var account = row.Groups["account"];
-            var steamId = account.Success ? SteamIdentity.FromAccountId(account.Value) :
-                SteamIdentity.FromSteam2AccountNumber(row.Groups["number"].Value, row.Groups["parity"].Value == "1");
-            if (steamId is { } id && !nickname.Equals("SourceTV", StringComparison.OrdinalIgnoreCase))
-            {
-                _players[id] = new StatusPlayer(id, nickname);
-            }
-
-            return null;
-        }
-
         switch (field)
         {
+            case "hostname":
+                var previous = _hostname is null ? null : Finish();
+                _hostname = line[(separator + 1)..].Trim();
+                return previous;
             case "udp/ip":
             case "ip":
                 var value = line[(separator + 1)..];
-                _address = FirstToken(value);
+                var address = FirstToken(value);
+                if (ServerIdentity.IsAddress(address))
+                {
+                    _serverKeys.Add(address);
+                    _address = address;
+                }
+                else
+                    _address ??= address;
                 var pub = PublicIp.Match(value);
-                if (pub.Success)
+                if (pub.Success && ServerIdentity.IsAddress(pub.Groups["ip"].Value))
+                {
                     _publicIp = pub.Groups["ip"].Value;
-                break;
+                    _serverKeys.Add(_publicIp);
+                }
+                return null;
             case "steamid":
-                _serverSteamId = FirstToken(line[(separator + 1)..]);
-                break;
+                var steamKey = FirstToken(line[(separator + 1)..]);
+                if (ServerIdentity.IsSteamId(steamKey))
+                {
+                    _serverSteamId = steamKey;
+                    _serverKeys.Add(steamKey);
+                }
+                return null;
             case "map":
+                // The standalone "Map: ..." event has no field padding or status coordinates.
+                statusMap = separator > field.Length || MapCoordinates.IsMatch(line) ||
+                    (_map is null && line.StartsWith("map:", StringComparison.Ordinal) &&
+                        (ReadingStatusHeader || _hasRosterHeader || _players.Count > 0 || _serverKeys.Count > 0));
+                if (!statusMap)
+                    return Finish();
                 _map = MapName.Match(MapLocation.Replace(line[(separator + 1)..].TrimStart(), "")).Value;
-                break;
-            default:
-                _rosterStarted = Header.IsMatch(line);
-                break;
+                return null;
+            case "version":
+            case "account":
+            case "tags":
+            case "sourcetv":
+            case "players":
+            case "edicts":
+                return null;
         }
+
+        if (Header.IsMatch(line))
+        {
+            _hasRosterHeader = true;
+            return null;
+        }
+        if (!OtherRow.IsMatch(line))
+            return Finish();
+
+        var row = PlayerRow.Match(line);
+        if (!row.Success)
+            return null;
+        var nickname = row.Groups["nickname"].Value;
+        var account = row.Groups["account"];
+        var steamId = account.Success ? SteamIdentity.FromAccountId(account.Value) :
+            SteamIdentity.FromSteam2AccountNumber(row.Groups["number"].Value, row.Groups["parity"].Value == "1");
+        if (steamId is { } id && !nickname.Equals("SourceTV", StringComparison.OrdinalIgnoreCase))
+            _players[id] = new StatusPlayer(id, nickname);
 
         return null;
     }
@@ -108,27 +129,20 @@ public sealed class StatusParser
     public StatusSnapshot? Finish()
     {
         StatusSnapshot? snapshot = null;
-        if (_rosterStarted && !string.IsNullOrWhiteSpace(_hostname) && !string.IsNullOrWhiteSpace(_map))
+        if ((_hasRosterHeader || _players.Count > 0) && !string.IsNullOrWhiteSpace(_hostname) && !string.IsNullOrWhiteSpace(_map))
         {
-            var address = IsUsableAddress(_address)
-                ? _address!
-                : _serverSteamId is { Length: > 0 } ? _serverSteamId
-                : IsUsableAddress(_publicIp) ? _publicIp!
-                : _address ?? "";
-            snapshot = new StatusSnapshot(_hostname, address, _map.ToLowerInvariant(), _players.Values.ToArray());
+            var address = _address is not null && _serverKeys.Contains(_address)
+                ? _address : _serverSteamId ?? _publicIp ?? _address ?? "";
+            snapshot = new StatusSnapshot(_hostname, address, _map.ToLowerInvariant(), _players.Values.ToArray())
+                { ServerAliases = _serverKeys.ToArray() };
         }
 
         _hostname = _address = _publicIp = _serverSteamId = _map = null;
-        _rosterStarted = false;
+        _hasRosterHeader = false;
+        _serverKeys.Clear();
         _players.Clear();
         return snapshot;
     }
-
-    private static bool IsUsableAddress(string? value) =>
-        value is { Length: > 0 } &&
-        !value.StartsWith("loopback", StringComparison.OrdinalIgnoreCase) &&
-        !value.StartsWith("0.0.0.0", StringComparison.Ordinal) &&
-        !value.Contains('?');
 
     private static string FirstToken(string value)
     {

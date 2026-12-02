@@ -85,12 +85,78 @@ public sealed class StatusParserTests
         var withSteamId = Roster.Replace(
             "192.0.2.10:27015 (public ip: 192.0.2.10)",
             "?.?.?.?:?  (public IP from Steam: 198.51.100.42)\nsteamid : [G:1:16619729] (85568392936659153)");
-        Assert.Equal("[G:1:16619729]", Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse(withSteamId)).Address);
+        var relay = Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse(withSteamId));
+        Assert.Equal("[G:1:16619729]", relay.Address);
+        Assert.Equal(new[] { "198.51.100.42", "[G:1:16619729]" }, relay.ServerAliases.Order(StringComparer.Ordinal));
 
         var withPublicIpOnly = Roster.Replace(
             "192.0.2.10:27015 (public ip: 192.0.2.10)",
             "?.?.?.?:?  (public IP from Steam: 198.51.100.42)");
         Assert.Equal("198.51.100.42", Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse(withPublicIpOnly)).Address);
+    }
+
+    [Fact]
+    public void KeepsHumanRowsBeforeTheTableHeader()
+    {
+        var snapshot = Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse("""
+            hostname: MvM
+            map     : mvm_mannworks at: 0 x, 0 y, 0 z
+            # 240 "早到的队友" [U:1:9002] 05:40 23 0 active
+            # userid name uniqueid connected ping loss state
+            # 12 "自己" [U:1:9001] 05:10 28 0 active
+            #end
+            """));
+
+        Assert.Equal(new[] { SteamIdentity.BaseId + 9001, SteamIdentity.BaseId + 9002 },
+            snapshot.Players.Select(player => player.SteamId64).Order());
+    }
+
+    [Fact]
+    public void AcceptsStandardHeadersBetweenRosterRows()
+    {
+        var snapshot = Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse("""
+            hostname: MvM
+            # userid name uniqueid connected ping loss state
+            edicts  : 1240 used of 2048 max
+            sourcetv: port 27020, delay 30.0s
+            # 12 "自己" [U:1:9001] 05:10 28 0 active
+            players : 2 humans, 0 bots (6 max)
+            tags    : mvm
+            map     : mvm_mannworks at: 0 x, 0 y, 0 z
+            steamid : [G:1:16619729]
+            udp/ip  : 192.0.2.10:27015 (public IP from Steam: 198.51.100.42)
+            ip      : 192.0.2.11:27015
+            account : not logged in
+            version : 9900000/24 9900000 secure
+            # 240 "新队友" [U:1:9002] 05:40 23 0 active
+            #end
+            """));
+
+        Assert.Equal("mvm_mannworks", snapshot.Map);
+        Assert.Equal(2, snapshot.Players.Count);
+        Assert.Contains(snapshot.Players, player => player.Nickname == "新队友");
+        Assert.Equal(new[] { "192.0.2.10:27015", "192.0.2.11:27015", "198.51.100.42", "[G:1:16619729]" },
+            snapshot.ServerAliases.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void KeepsStatusFieldsAndRowsThatArriveBeforeHostname()
+    {
+        var snapshot = Assert.IsType<Models.StatusSnapshot>(StatusParser.Parse("""
+            udp/ip  : ?.?.?.?:? (public IP from Steam: 198.51.100.42)
+            steamid : [G:1:16619729]
+            version : 9900000/24 9900000 secure
+            map     : mvm_mannworks at: 0 x, 0 y, 0 z
+            # 240 "早到的队友" [U:1:9002] 05:40 23 0 active
+            hostname: MvM
+            # userid name uniqueid connected ping loss state
+            #end
+            """));
+
+        Assert.Equal("mvm_mannworks", snapshot.Map);
+        Assert.Equal("[G:1:16619729]", snapshot.Address);
+        Assert.Contains("198.51.100.42", snapshot.ServerAliases);
+        Assert.Equal(SteamIdentity.BaseId + 9002, Assert.Single(snapshot.Players).SteamId64);
     }
 
     [Fact]

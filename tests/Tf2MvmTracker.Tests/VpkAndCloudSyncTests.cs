@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Tf2MvmTracker.Models;
@@ -90,6 +91,81 @@ public sealed class VpkAndCloudSyncTests : IDisposable
         var result = await service.SyncIfNeededAsync(Enabled with { EnableCloudTierSync = false }, CancellationToken.None);
         Assert.Equal(CloudSyncStatus.Disabled, result.Status);
         Assert.Equal(new CloudSyncState(0, null, 0), result.State);
+    }
+
+    [Fact]
+    public async Task CloudSyncRetriesMetadataAndSnapshotConnectionFailuresDirectly()
+    {
+        var proxyRequests = 0;
+        var directRequests = 0;
+        using var primary = new HttpClient(new StubHandler(_ =>
+        {
+            proxyRequests++;
+            return Task.FromException<HttpResponseMessage>(
+                new HttpRequestException(HttpRequestError.ConnectionError, "Proxy connection failed"));
+        }));
+        using var direct = new HttpClient(new StubHandler(request =>
+        {
+            directRequests++;
+            return IsMeta(request) ? Response(Meta(7, 1)) : Response(Snapshot(7, "Red"));
+        }));
+        var service = new CloudTierSyncService(OpenStore(), primary, directClient: direct,
+            proxy: new WebProxy("http://127.0.0.1:7897"));
+
+        var result = await service.SyncIfNeededAsync(Enabled, CancellationToken.None);
+
+        Assert.Equal(CloudSyncStatus.Updated, result.Status);
+        Assert.Equal(7, result.State.Version);
+        Assert.Equal(2, proxyRequests);
+        Assert.Equal(2, directRequests);
+    }
+
+    [Fact]
+    public async Task CloudVoteRebuildsItsJsonBodyForTheDirectAttempt()
+    {
+        HttpRequestMessage? failedRequest = null;
+        using var primary = new HttpClient(new StubHandler(request =>
+        {
+            failedRequest = request;
+            return Task.FromException<HttpResponseMessage>(new HttpRequestException("Proxy connection refused",
+                new SocketException((int)SocketError.ConnectionRefused)));
+        }));
+        using var direct = new HttpClient(new StubHandler(async request =>
+        {
+            Assert.NotSame(failedRequest, request);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.EndsWith("/api/client/votes", request.RequestUri!.AbsolutePath);
+            Assert.Equal(ApiToken, Assert.Single(request.Headers.GetValues("X-Api-Token")));
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("Positive", payload.RootElement.GetProperty("direction").GetString());
+            Assert.Equal("原始理由", payload.RootElement.GetProperty("reason").GetString());
+            return Response("""{"version":9}""");
+        }));
+        var service = new CloudTierSyncService(OpenStore(), primary, directClient: direct,
+            proxy: new WebProxy("http://127.0.0.1:7897"));
+
+        var result = await service.SubmitCloudVoteAsync(Enabled.CloudServerUrl, ApiToken,
+            new(Player, "队友", CloudVoteDirection.Positive, "原始理由", null), CancellationToken.None);
+
+        Assert.Equal(9, result.Version);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task CloudVoteDoesNotRetryHttpErrorsDirectly(HttpStatusCode status)
+    {
+        using var primary = new HttpClient(new StubHandler(_ => new HttpResponseMessage(status)));
+        using var direct = new HttpClient(new StubHandler(_ =>
+            Task.FromException<HttpResponseMessage>(new InvalidOperationException("Unexpected direct request"))));
+        var service = new CloudTierSyncService(OpenStore(), primary, directClient: direct,
+            proxy: new WebProxy("http://127.0.0.1:7897"));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => service.SubmitCloudVoteAsync(
+            Enabled.CloudServerUrl, ApiToken, new(Player, "", CloudVoteDirection.Positive, "", null), CancellationToken.None));
+
+        Assert.Equal(status, error.StatusCode);
     }
 
     [Fact]

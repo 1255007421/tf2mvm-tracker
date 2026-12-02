@@ -26,24 +26,21 @@ internal sealed class CloudTierSyncService
 {
     internal const int VoteBatchLimit = 5000;
     internal const string NoVotingRole = "当前账号尚未获得云端评价身份，仅支持同步云端分级库，请联系管理员授衔";
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = Timeout.InfiniteTimeSpan
-    };
     private static readonly JsonSerializerOptions JsonOptions = new(RatingTransferService.JsonOptions)
     {
         WriteIndented = false,
         Converters = { new JsonStringEnumConverter<CloudVoteDirection>(allowIntegerValues: false) }
     };
     private readonly StorageService _storage;
-    private readonly HttpClient _client;
+    private readonly ProxyFallbackClient _http;
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
 
-    public CloudTierSyncService(StorageService storage, HttpClient? client = null, TimeProvider? clock = null)
+    public CloudTierSyncService(StorageService storage, HttpClient? client = null, TimeProvider? clock = null,
+        HttpClient? directClient = null, IWebProxy? proxy = null)
     {
         _storage = storage;
-        _client = client ?? SharedClient;
+        _http = new(client, directClient, proxy);
         _clock = clock ?? TimeProvider.System;
     }
 
@@ -73,7 +70,7 @@ internal sealed class CloudTierSyncService
         {
             return await WithTimeoutAsync(async requestToken =>
             {
-                var meta = await CallAsync<TierMeta>(CreateRequest(HttpMethod.Get, new Uri(server, "api/tiers/meta"), token),
+                var meta = await CallAsync<TierMeta>(HttpMethod.Get, new Uri(server, "api/tiers/meta"), token,
                     requestToken).ConfigureAwait(false);
                 if (meta.Version < 0 || meta.Count < 0)
                     throw new InvalidDataException("云端返回了无效的分级库版本信息。");
@@ -87,7 +84,7 @@ internal sealed class CloudTierSyncService
                     return new CloudSyncResult(CloudSyncStatus.Current, _storage.ReadCloudSyncState());
                 }
 
-                var snapshot = await CallAsync<TierSnapshot>(CreateRequest(HttpMethod.Get, new Uri(server, "api/tiers/snapshot"), token),
+                var snapshot = await CallAsync<TierSnapshot>(HttpMethod.Get, new Uri(server, "api/tiers/snapshot"), token,
                     requestToken).ConfigureAwait(false);
                 if (snapshot.Version < 0 || snapshot.Items is null ||
                     (snapshot.UpdatedAt.ToUnixTimeMilliseconds() == metaTime && snapshot.Items.Count != meta.Count) ||
@@ -110,8 +107,8 @@ internal sealed class CloudTierSyncService
     public async Task<CloudClientIdentity> GetClientMeAsync(string cloudServerUrl, string apiToken, CancellationToken ct)
     {
         var url = new Uri(GetServer(cloudServerUrl), "api/client/me");
-        var identity = await WithTimeoutAsync(token => CallAsync<CloudClientIdentity>(
-            CreateRequest(HttpMethod.Get, url, apiToken, requireToken: true), token), ct).ConfigureAwait(false);
+        var identity = await WithTimeoutAsync(token => CallAsync<CloudClientIdentity>(HttpMethod.Get, url, apiToken,
+            token, requireToken: true), ct).ConfigureAwait(false);
         if (identity.Id <= 0 || string.IsNullOrWhiteSpace(identity.Username) ||
             string.IsNullOrWhiteSpace(identity.DisplayName) || identity.Roles is null ||
             identity.Roles.Any(string.IsNullOrWhiteSpace) ||
@@ -124,10 +121,8 @@ internal sealed class CloudTierSyncService
         CancellationToken ct)
     {
         ValidateVote(vote);
-        var request = CreateRequest(HttpMethod.Post, new Uri(GetServer(cloudServerUrl), "api/client/votes"), apiToken,
-            requireToken: true);
-        request.Content = JsonContent.Create(vote, options: JsonOptions);
-        return SendVoteAsync(request, ct);
+        var url = new Uri(GetServer(cloudServerUrl), "api/client/votes");
+        return SendVoteAsync(HttpMethod.Post, url, apiToken, ct, () => JsonContent.Create(vote, options: JsonOptions));
     }
 
     public async Task<CloudBatchVoteResult> SubmitCloudVoteBatchAsync(string cloudServerUrl, string apiToken,
@@ -144,10 +139,9 @@ internal sealed class CloudTierSyncService
                 throw new InvalidOperationException("批量评价不能包含重复的 SteamID64。");
         }
 
-        var request = CreateRequest(HttpMethod.Post, new Uri(GetServer(cloudServerUrl), "api/client/votes/batch"), apiToken,
-            requireToken: true);
-        request.Content = JsonContent.Create(new { items }, options: JsonOptions);
-        var result = await WithTimeoutAsync(token => CallAsync<CloudBatchVoteResult>(request, token), ct).ConfigureAwait(false);
+        var url = new Uri(GetServer(cloudServerUrl), "api/client/votes/batch");
+        var result = await WithTimeoutAsync(token => CallAsync<CloudBatchVoteResult>(HttpMethod.Post, url, apiToken,
+            token, requireToken: true, () => JsonContent.Create(new { items }, options: JsonOptions)), ct).ConfigureAwait(false);
         return result.Submitted == items.Count && result.Version >= 0
             ? result : throw new InvalidDataException("云端返回了无效的批量评价数量或版本。");
     }
@@ -166,8 +160,7 @@ internal sealed class CloudTierSyncService
     {
         ValidatePlayer(steamId64);
         var path = "api/client/votes/" + steamId64.ToString(CultureInfo.InvariantCulture);
-        return SendVoteAsync(CreateRequest(HttpMethod.Delete, new Uri(GetServer(cloudServerUrl), path), apiToken,
-            requireToken: true), ct);
+        return SendVoteAsync(HttpMethod.Delete, new Uri(GetServer(cloudServerUrl), path), apiToken, ct);
     }
 
     private static void ValidatePlayer(long steamId64)
@@ -184,20 +177,23 @@ internal sealed class CloudTierSyncService
             throw new InvalidOperationException("请选择有效的评价方向。负面观察期可选永久、30、90 或 180 天。");
     }
 
-    private async Task<CloudVoteResult> SendVoteAsync(HttpRequestMessage request, CancellationToken ct)
+    private async Task<CloudVoteResult> SendVoteAsync(HttpMethod method, Uri url, string apiToken, CancellationToken ct,
+        Func<HttpContent>? createContent = null)
     {
-        var result = await WithTimeoutAsync(token => CallAsync<CloudVoteResult>(request, token), ct).ConfigureAwait(false);
+        var result = await WithTimeoutAsync(token => CallAsync<CloudVoteResult>(method, url, apiToken, token,
+            requireToken: true, createContent), ct).ConfigureAwait(false);
         return result.Version >= 0 ? result : throw new InvalidDataException("云端返回了无效的评价版本。");
     }
 
-    private static HttpRequestMessage CreateRequest(HttpMethod method, Uri url, string apiToken, bool requireToken = false)
+    private static HttpRequestMessage CreateRequest(HttpMethod method, Uri url, string apiToken, bool requireToken,
+        Func<HttpContent>? createContent)
     {
         var token = apiToken.Trim();
         if (requireToken && token.Length == 0)
             throw new InvalidOperationException("请在「预警与云端设置」填写访问令牌。");
         if (token.Any(char.IsControl))
             throw new InvalidOperationException("访问令牌不能包含控制字符。");
-        var request = new HttpRequestMessage(method, url);
+        var request = new HttpRequestMessage(method, url) { Content = createContent?.Invoke() };
         if (token.Length > 0)
             request.Headers.Add("X-Api-Token", token);
         return request;
@@ -223,19 +219,18 @@ internal sealed class CloudTierSyncService
     internal static bool IsCloudError(Exception ex) => ex is HttpRequestException or TimeoutException or IOException or
         InvalidDataException or JsonException or SqliteException or InvalidOperationException or CryptographicException or FormatException;
 
-    private async Task<T> CallAsync<T>(HttpRequestMessage request, CancellationToken ct) where T : class
+    private async Task<T> CallAsync<T>(HttpMethod method, Uri url, string apiToken, CancellationToken ct,
+        bool requireToken = false, Func<HttpContent>? createContent = null) where T : class
     {
-        using (request)
-        using (var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-        {
-            if (response.StatusCode == HttpStatusCode.Unauthorized)
-                throw new HttpRequestException("云端访问令牌无效或缺失，请在「预警与云端设置」重新填写令牌。",
-                    null, response.StatusCode);
-            if (response.StatusCode == HttpStatusCode.Forbidden && request.Method != HttpMethod.Get)
-                throw new HttpRequestException(NoVotingRole, null, response.StatusCode);
-            response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<T>(JsonOptions, ct).ConfigureAwait(false)
-                ?? throw new InvalidDataException("云端返回了空响应。");
-        }
+        using var response = await _http.SendAsync(() => CreateRequest(method, url, apiToken, requireToken, createContent), ct)
+            .ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new HttpRequestException("云端访问令牌无效或缺失，请在「预警与云端设置」重新填写令牌。",
+                null, response.StatusCode);
+        if (response.StatusCode == HttpStatusCode.Forbidden && method != HttpMethod.Get)
+            throw new HttpRequestException(NoVotingRole, null, response.StatusCode);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException("云端返回了空响应。");
     }
 }
